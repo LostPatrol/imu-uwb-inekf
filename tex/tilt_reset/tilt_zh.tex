@@ -1,0 +1,213 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}运动对准与群重置 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 7}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{运动中联合失准，群重置的收益还剩多少？}
+{\color{sea}单标签 IMU/UWB TDoA \quad 两种设备、等先验对照与反例}
+
+\sub{结论}
+\emphc{运动中用短时加速度估计重力确有困难。未证实设备在使用中经常丢失姿态历史，也未证实群滤波有跨平台的恢复优势。}
+Myhal 的前两个回放重启时刻，使用相同的 0.6 s VQF 倾角时，早期群校正的全圆联合恢复覆盖从 88.14\% 升至 94.53\%，提高 6.39 个百分点。若保留此前 IMU 历史，增益只剩 0.81 个百分点。若共同采用 3 s 位置积分给出的倾角，增益为 0.14 个百分点。
+
+E 为统一物理坐标下的强 ESKF，G 为只在最初半秒改用 SE$_2(3)$ 均值注入与协方差重置的对照。全圆覆盖指 24 个等距航向中连续两秒达到联合精度要求的比例。
+
+\includegraphics[width=\linewidth]{effects.png}
+
+\small 图中每项均保持左右两支的输入、先验和后续递推一致。短窗、历史、位置积分使用的时间不同。右图为五场配对重采样区间，仅描述样本敏感性。高斯组同时移除 NIS 拒包和 Huber 降权。\normalsize
+
+\sub{最有约束力的反例}
+Myhal 后续两个场次剩余的 8 个完整窗口，短窗 VQF 下群校正净差为 $-7.08$ 个百分点。UTIL 七条手飞录制的主组净差为 $-13.39$ 个百分点。两者都没有复现初始倾角严重失准，不能用它们直接否定那个条件下的优势。
+
+\sub{研究去留}
+\emphc{暂不作为独立的 FUSION 投稿方向。} 当前有价值的证据是重置如何改变下一包增益，以及初始不确定性、可用历史和鲁棒更新对结果的影响。缺少独立的真实动中冷启动记录。不能为保留正结果而规定系统只能用 0.6 s 数据，或假定已有姿态必须丢弃。
+
+\newpage
+\titleline{一、先核实真实场景及已有解法}
+\sub{现有数据说明了什么}
+\link{https://arxiv.org/pdf/2412.12427}{Zhao 等的手持系统}在两个布局中记录步行及跑动。采用第一布局第 1 场已有标定，测试另外五场 19 个设备记录。另取 \link{https://utiasdsl.github.io/util-uwb-dataset/}{UTIL} 本机全部 7 条手飞录制，使用不同的载体与运动条件。
+
+26 条记录的 IMU 相邻时标最长约 29 ms，TDoA 最长约 113 ms。没有观察到可表明长时间停采的间隙，连续记录也无法排除软件内部重置。录制首窗采用短窗 VQF 时，两组设备的平均倾角误差分别为 $0.26\dd$ 和 $1.50\dd$。没有一个首窗超过 $30\dd$。
+
+\sub{不挑时刻的全段核查}
+每条原始记录按 0.6 s 不重叠分段，比较每段重新启动和保持历史的在线 VQF。参考位于相邻光学帧间隔超过 0.1 s 的位置时跳过该次倾角评分。每设备先平均，Myhal 再按场等权。表为 $\alpha>30\dd$ 的片段比例，$\alpha$ 为机体系竖直方向夹角。
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+组别 & 有效 / 全部 & 前 0.2 s 均值 & 短窗 VQF & 连续 VQF\\\midrule
+Myhal & 2636 / 2643 & 44.21\% & 11.96\% & 0.75\%\\
+UTIL & 1435 / 1436 & 0 & 0 & 0\\
+\bottomrule
+\end{tabular}
+\end{center}
+前一列均值取段首，不随角速率搬运。段末误差含时间错位。片段比例衡量在该处截断会怎样，不能解释成真实重启频率。$30\dd$ 为事后描述分界，需参考姿态。
+
+\sub{查新与动机}
+\link{https://arxiv.org/pdf/2301.09033}{Li 等 SFUISE，§IV-B} 已指出运动开始时重力均值法会失效，并联合估计重力方向。
+\link{https://arxiv.org/abs/2203.17024}{Laidig 与 Seel 的 VQF} 通过陀螺搬运与滤波估计倾角。
+\link{https://arxiv.org/abs/1207.1550}{Wu 与 Pan} 已提出速度或位置积分对准。惯导运动对准已有成熟工具，不能以简单加速度均值作为唯一参照。
+
+\link{https://arxiv.org/abs/2506.05728}{流形 EKF 几何研究} 已讨论重置的瞬态作用。
+\link{https://arxiv.org/pdf/2507.04568v2}{Ge 等 Remark 4.10} 提出重置可能污染不可观方向。
+\link{https://www.mdpi.com/1424-8220/24/9/2945}{SE$_2(3)$ 大失准对准} 已有 GNSS 先例。尚未找到能直接预测同输入 TDoA 下早期校正收益的结果。不能据此宣称首创。
+
+\newpage
+\titleline{二、先验和起点如何匹配}
+\sub{固定递推，分开检验初始误差}
+相对 \link{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian} 的旧实现，采用前轮核验过的同维 ESKF、与注入一致的距离差雅可比及共同离散传播，排除低维基线与梯度失配。状态为 $[\theta,v,p,b_g,b_a]$。E 用世界左姿态误差、加性速度位置和完整旋转重置，G 在前 25 步用群注入和群重置，此后两支都用 E，各自继承已有的协方差。无生产修改。
+
+从共同起点和其后 20.6、41.2 s 的传感器流再次启动。0.6 s 后建立初态。Myhal 主组为 38 窗，UTIL 主组 14 窗。追加所有仍可完整评分的后续时段，共 8 和 18 窗。两个时刻在同场内合并，不增加独立样本数。主组和延伸组分列，原始资料在既有研究中已接触。
+
+\sub{两种独立的共同对准输入}
+\link{https://vqf.readthedocs.io/en/stable/}{官方 VQF 2.1.2} 只用陀螺和加速度在线递推，分别从短窗首样本或全记录开始。取 $v_B=R^\mathsf{T}e_3$ 恢复 roll、pitch。保留旧传感器基角而不引用光学航向。历史对照仅传入倾角，不保留前窗位置、速度或航向。
+
+位置积分参照采用短时平地模型，$D(t)$ 从起点陀螺积分，$\ell$ 为杆臂，$g$ 为向下重力。令
+\[
+ b(t)=\int_0^t(t-s)D(s)(a_s-b_a)\,ds+D(t)\ell,\qquad
+ q(t)=p_0+t v_0+\tfrac12 t^2g+R_0 b(t).
+\]
+以无线位置快照消去线性位置与速度，求 Wahba 初值，再加入四个等距方向起点。对实际到包时刻最小化
+\[
+ \sum_j \rho_2\!\left(
+ \frac{\|q(t_j)-a_{B_j}\|-\|q(t_j)-a_{A_j}\|-y_j}{\sigma}
+ \right)
+\]
+的 Huber 目标，估计 $R_0,p_0,v_0$ 并推进到共同末端。偏置冻结。该项是针对原始 TDoA 的位置积分适配，并非完整复刻 GNSS 方法或 SFUISE。3 s 试验多用 2.4 s 历史。另做同样 0.6 s 的短窗核查。
+
+仅取倾角时，双方使用相同的其余初态。完整对准则接入其姿态、位置和速度，不再扰动已估航向。均沿用相同假设先验，未把拟合曲率解释成已校准后验。
+
+\sub{数值复核}
+原组与延伸组的 3 s 拟合共 78 窗，各 5 个起点均通过求解器终止条件。0.6 s 拟合的 260 个起点中 4 个未通过，保留每窗最低已测代价。终止条件不证明全局最优。四条记录在物理截止后裁去输入，初态复算最大差异小于 $10^{-12}$。
+
+\newpage
+\titleline{三、同一个后验，重置改变了什么}
+\sub{从群增量拉回物理增量}
+记物理增量 $z=(\phi,d_v,d_p,d_b)$，$J=J_l(\phi)=\int_0^1\exp(s[\phi]_\times)\,ds$。
+对 $x\in\{v,p\}$，群坐标增量为 $d_x+[x]_\times\phi$。左乘群指数后
+\[
+ x_G^+=\exp([\phi]_\times)x+J(d_x+[x]_\times\phi)=x+Jd_x,
+ \qquad x_E^+=x+d_x .
+\]
+利用 $J[\phi]_\times=\exp([\phi]_\times)-I$，原位置与速度项正好抵消。两支姿态均为 $\exp([\phi]_\times)R$。对实际注入作微分，省略相同偏置单位块，
+\[
+ G_E=\mathrm{diag}(J,I,I),\qquad
+ G_G=\begin{pmatrix}J&0&0\\B_v&J&0\\B_p&0&J\end{pmatrix},\quad
+ B_x h=\left.\frac{d}{ds}J_l(\phi+sh)d_x\right|_{s=0}.
+\]
+当 $\phi=0$ 时，$B_x=-[d_x]_\times/2$。即使本包几乎不直接转动姿态，平移增量也能改变下一包的姿态交叉协方差。在同一线性后验 $P$ 上
+\[
+ P_{\theta x,G}^+-P_{\theta x,E}^+
+ =J\{P_{\theta\theta}B_x^\mathsf{T}+P_{\theta x}(J^\mathsf{T}-I)\}.
+\]
+
+\sub{下一包标量增益的精确差}
+令 $q=p+\tau v+R\ell$，$h$ 为预测距离差对 $q$ 的梯度，$\tau$ 为包时刻相对积分步末的时间差。共同物理观测行为
+\[
+ H=[-h^\mathsf{T}[R\ell]_\times,\ \tau h^\mathsf{T},\ h^\mathsf{T},\ 0,\ 0].
+\]
+只替换重置，强制使用同一个 E 均值，令 $F$ 为到下一包之间的累计传播微分，$H$ 为下一包观测行，$A=FG_E$、$D=F(G_G-G_E)$。姿态和陀螺偏置传播与平移无关，所以 $\Pi_\theta D=0$。若 $u=P^-H^\mathsf{T}$，两支过程噪声贡献相同，展开得
+\[
+ \Delta u_\theta=\Pi_\theta A P D^\mathsf{T}H^\mathsf{T},\qquad
+ \Delta K_\theta=\frac{\Delta u_\theta-K_{\theta,E}\Delta s}{s_G}.
+\]
+第二式要求两支均通过门控，$s$ 含 Huber 降权后的分母。举例说，$\phi=0$、无间隔传播时，$H_v=\tau h^\mathsf{T},H_p=h^\mathsf{T}$，分子差为
+$\tfrac12P_{\theta\theta}((d_p+\tau d_v)\times h)$。几何、残差与先验共同决定符号。这个条件恒等式不保证下一次误差减小，更无法保证长期收敛。
+
+\newpage
+\titleline{四、单次作用与连续作用不同}
+\sub{单次替换未看到一致的倾角纠正方向}
+沿 E 的未额外旋转基角轨迹，在每次接收后单独换一次重置，到下一包后立即结束该次反事实。Myhal 短窗 VQF 主组共 7402 次比较，下一包倾角余弦改善 3697 次、恶化 3590 次，其余相等。门控结论仅 4 次改变。各窗先求旋转增量差的均方根再按场平均，水平分量范数为 $0.049\dd$，世界竖轴分量为 $8.79\dd$。数值是旋转向量分量，不能直接读作欧拉角误差。早期航向先验标准差为 2 rad，倾角只有 0.08 rad。
+
+在两平台、四种起始输入共 208 组核验中，实际注入微分有限差分最大绝对误差 $1.13\times10^{-9}$，下一包分子与增益差公式误差至多 $1.05\times10^{-12}$。这是计算核验，不能把几千个相依包当作几千次统计证据。
+
+\sub{连续半秒的交叉替换}
+记 $c_{mr}$ 为全圆成功率，$m,r$ 分别表示是否用群均值与群重置。Myhal 短窗 VQF 主组按场平均，
+\[
+ \underbrace{c_{11}-c_{00}}_{+6.39}=
+ \underbrace{c_{10}-c_{00}}_{-0.06}+
+ \underbrace{c_{01}-c_{00}}_{+5.44}+
+ \underbrace{c_{11}-c_{10}-c_{01}+c_{00}}_{+1.00}\quad\text{个百分点}.
+\]
+各项独立四舍五入。交叉组用于归因，不代表物理后验一定更准。这个分解以 E 为参照，存在交互，不能把单项当成恒定贡献。
+
+\includegraphics[width=\linewidth]{pathway.png}
+
+\small 上图仅描述事后识别的 7 个初始倾角误差超过 $30\dd$ 的窗口，窗口等权。0.5 s 后全部用 E。未利用包括拒包与中止后无法处理的包。中止后的角度按 $180\dd$ 记，图横轴为对数刻度。\normalsize
+
+到 0.5 s，E 和只换重置组的平均倾角误差仍为 $41.1\dd$ 和 $40.7\dd$，水平达标率却为 21.4\% 和 53.0\%。到 2 s 倾角误差才拉开至 $23.9\dd$ 和 $15.3\dd$。与联合递推后续分化一致，不能据此认定拒包是唯一中介。
+
+\newpage
+\titleline{五、收益能否跨窗口与设备复现}
+\sub{全圆覆盖与特定启动分开计分}
+在旧基角上每 $15\dd$ 取一个起角，只作为对未知航向的数值积分。0.5--20 s 中若连续 101 个 50 Hz 点航向误差 $\le15\dd$ 且水平误差 $\le0.20$ m，计为达标。$J$ 为 5--20 s 联合达标时间占比。Myhal 先按场内设备和时刻平均，UTIL 按录制平均。保留全部失败。
+
+\includegraphics[width=\linewidth]{windows.png}
+
+\small 每点是同一记录同一时刻的 24 起角配对净差。横坐标由参考姿态与短窗 VQF 计算，不能在线取得。两图横轴范围不同，延伸组来自相同录制。\normalsize
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+短窗 VQF & 窗数 / 块数 & E（\%） & G（\%） & 净差 & $J$ 差\\\midrule
+Myhal 主组 &38 / 5 &88.14&94.53&$+6.39$&$+5.21$\\
+Myhal 延伸 &8 / 2 &86.39&79.31&$-7.08$&$-4.31$\\
+UTIL 手飞主组 &14 / 7 &81.55&68.15&$-13.39$&$-9.82$\\
+UTIL 手飞延伸 &18 / 6 &73.47&68.01&$-5.46$&$-3.76$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Myhal 主组五场净差均为正，留一场为 $+5.80$ 至 $+6.94$ 个百分点。20000 次按场重采样的区间 $[4.86,7.92]$ 仅作描述。若假设零差下五场符号可独立翻转，枚举双侧 $p=0.0625$。这些场次共享硬件，未作多重比较校正。用完整姿态角距替代航向，净差降为 $+3.92$ 个百分点。
+
+高倾角子组 7 窗来自 4 场，均观察到正差，窗口等权 E 为 56.55\%，G 为 87.50\%。放宽共同倾角先验后只剩 4 胜 2 平 1 负。分层界限依赖事后真值，追加时段与手飞均无同等大失准。不能把该分层用作可靠的现场决策。
+
+另将跨越 0.1 s 以上参考间隙的点标成未知，分别作最不利与最有利判定。Myhal 短窗 VQF 主组净差在 $[4.58,8.06]$ 个百分点之间。该界检验缺口敏感性，不衡量样本外不确定性。
+
+\newpage
+\titleline{六、强基线如何改变投稿判断}
+\sub{按传感器单次启动，保留失败}
+不附加任何初始航向旋转，固定倾角后使用同一传感器基角，完整对准组采用自身估计的航向。下表仅列 Myhal 主组 38 窗，五场等权。末列为 $J_G-J_E$，单位为百分点。不同时间预算下的成绩不可直接用作方法排名。
+
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+共同输入 & 初始倾角误差 & E（\%） & G（\%） & $J$ 差\\\midrule
+旧初值 & $44.09\dd$&64.00&83.33&$+12.50$\\
+0.6 s VQF & $18.22\dd$&70.67&96.00&$+11.16$\\
+同上，宽先验 & $18.22\dd$&87.33&91.33&$+2.79$\\
+0.6 s 完整位置积分 & $31.10\dd$&84.00&84.67&$+5.89$\\
+连续 VQF 倾角 & $3.12\dd$&83.33&100.00&$+11.25$\\
+3 s 位置积分，仅倾角 & $2.21\dd$&86.67&100.00&$+8.20$\\
+3 s 位置积分，完整 & $2.21\dd$&96.67&100.00&$-0.82$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+3 s 完整对准的原始计数为 E 达标 37/38，G 达标 38/38。若仅给同样的倾角，单基角仍有 13.33 个百分点差距，但全圆仅差 0.14 个百分点。单起角局部优势不能推出恢复域扩张。UTIL 主组使用 3 s 完整对准后 E 为 92.86\%，G 为 71.43\%，航向拟合也会在部分手飞段偏离。
+
+\sub{先验与鲁棒更新的边界}
+在 Myhal 主组全圆积分中，把倾角标准差从 0.08 增至 0.32 rad，原净差 $+6.39$ 降为 $+1.47$ 个百分点，块重采样区间 $[-1.81,4.75]$。改用世界水平各向同性先验仍为 $+6.17$。保持原先验但同时去掉 NIS 拒包和 Huber 权重，差为 $-0.67$，两组绝对覆盖都变差。无法用此项区分拒包和降权各自的因果效应。
+
+\sub{建议收束}
+\emphc{有条件的有限误差作用值得留档，现有材料不足以确立通用校正优势或在线选择准则。}
+独立价值是相同物理先验下的局部公式核验、实测交互和失败边界。尚无独立的新场地验证。若没有真实故障记录说明历史不可用且启动等待受限，不建议继续围绕这一限制设计新算法。实验代码、逐窗口证据、查新和复现说明见同名实验目录。
+\end{document}
