@@ -1,0 +1,134 @@
+\documentclass[a4paper,UTF8,11pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}未知航向 · 停止与交接 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 5}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{何时可以结束多航向假设跟踪？}
+\emphc{建议暂缓以“可靠排除错误航向假设”为题投 FUSION。}真实记录中存在过早剪枝的损失，但先前把“何时可以相信航向”和“何时值得少跑三路”放在同一问题里，高估了剪枝失误的规模。现有工作已覆盖常见停止判据、序贯决策和风险校准。更强的主张仍缺独立证据。
+
+\sub{同一次停止，需要查三个不同的结果}
+\textbf{交接时准不准？}沿用项目既有判据。启动后 5 至 20 秒间，最高权分支连续 21 个发布点权重至少 0.99（P99），首次满足就永久保留一路。五组 TWR 主表 143 窗中 97 次触发、46 次未触发。入选路有 19 次航向不达标，加上水平条件则有 21 次不达标。这里的 0.99 是输出权重，不能解释为 99\% 的交接成功概率。
+
+\textbf{如果换一路，能否挽回？}19 次航向失败中，6 次存在另一条达标轨迹，13 次四路都不达标。即使有真值帮助在同一时刻改选一路，最多挽回前 6 次。允许延迟或改变状态估计后，此上限不再适用。若按联合判据，21 次中有 4 次另有合格分支。
+\begin{center}\includegraphics[width=.99\linewidth]{decisions.png}\end{center}
+{\small 图中为主表原始窗数。达标针对航向，要求当刻及接下来两秒的均方根误差均不超过 $15\dd$。每行总数为 143，未触发继续四路。合成标准差单位为 rad。}
+
+\textbf{继续四路能否做得更好？}在同一时刻按原软输出继续跟踪，最初两秒的航向和联合达标判断与 P99 全部相同。拉长至窗口末端，永久选一路相对保留四路且允许逐时改选，有 4 窗联合达标时间减少，93 次相同。这 4 次停止时航向已经超差。保留备选的价值主要体现在后续纠错。
+
+\sub{多等一会儿有没有用？}
+21 次联合误交中，真值回看发现 12 次在截止前还有最高权分支达标的时刻，其中 10 次原入选分支自己也能在后续某刻达标。其余 9 次继续等最高权输出也等不到。46 个未触发窗中有 39 个曾有合格的最高权输出。这里统计的是事后存在性，在线无法靠真值挑时间。
+\sub{研究判断}
+成熟方法可以控制特定模型下的决策错误，或用独立数据校准完整停止规则。当前没有证据表明这些途径已到极限。仅凭若干高权重失败样例，无法证明需要一个新的停止算法。
+\newpage
+\titleline{查新：已有方法能直接解决什么？}
+检索至 2026-12-15。查阅公开论文、预印本、源码、技术公开与 \link{https://www.fusion2027.org/call-for-papers}{FUSION 2027 征稿}。从航向对准追到测距剪枝、序贯检测与估计、导航完整性、选择性风险。以下链接可点击，检索词和证据层级见随附 README。未穷尽付费引文库，不能据此声称首次。
+
+\sub{直接涉及航向或测距的先例}
+\link{https://patents.google.com/patent/US20210325546A1/en}{Hoang，US20210325546A1，式 (3) 与步骤 304--306} 已描述未知航向滤波器组、递推权重、有效分支数 $N_{\rm eff}=1/\sum_k w_k^2$ 触发结束，再选最大权或加权估计。使用位置、速度辅助。直接覆盖按权重集中程度停机的思路。仅作技术公开证据。
+
+\link{https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/EKF/yaw_estimator/EKFGSF_yaw.cpp}{PX4 EKF-GSF} 用加权圆均值与分支内外方差估算航向不确定度，\link{https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/EKF/common.h}{参数定义}含 0.262 rad 的收敛门限。这是速度辅助航向估计的使用条件之一，未给出 UWB 四路永久剪枝的错误概率。\link{https://www.mdpi.com/2504-446X/9/3/169}{Contreras 等，Drones 2025，§3.2--3.3} 用三个初始航向和似然曲率讨论实时收敛，依赖 GNSS 与粗初值。
+
+\link{https://doi.org/10.23919/ACC.2018.8431743}{Chakraborty 等，ACC 2018，式 (21)} 在相对测距滤波器组中按残差通过次数选优。\link{https://doi.org/10.1109/TCST.2026.3702254}{Bianchi 与 Martinelli，IEEE TCST 2026} 已直接讨论距离 SLAM 中误删正确候选带来的离群误差，以及延迟剪枝的代价。其地标假设共享信息，本项目各航向轨迹独立，不能照搬其定量结论。
+
+\sub{更强的通用解决途径}
+\link{https://vvv.ece.illinois.edu/papers/journal/mhyp.pdf}{Baum 与 Veeravalli，1994} 已有多假设序贯概率比检验。\link{https://arxiv.org/abs/2105.04828}{Reinhard 等，Signal Processing 2024} 将检测、参数估计误差与平均样本数共同考虑。给定可计算的分布和损失，停止决策有成熟框架。分支编号若无唯一真值，直接套用分类错误率会错位。
+
+\link{https://doi.org/10.1093/jrsssb/qkag066}{Sequential model confidence sets，JRSS B 2026} 在损失差满足条件时允许持续比较预测模型。可比较测距预测质量，仍需证明预测好能推出航向准。\link{https://gnss.curtin.edu.au/wp-content/uploads/sites/21/2016/04/Teunissen2007GNSS.pdf}{GNSS 整周模糊度验收}提供固定失败率范例，但整周整数具有明确正确值，其失败率与已交接条件风险分母也需核对。
+
+\link{https://arxiv.org/abs/2402.00857}{Ringel 等，2024} 已校准早停与完整预测之间的准确率差。\link{https://arxiv.org/abs/2110.01052}{Learn then Test} 与\link{https://www.mdpi.com/2571-905X/9/5/109}{选择性风险的固定序列校准}提供直接的数据驱动路径。相邻任务已有\link{https://arxiv.org/abs/2607.17103}{选择性 LiDAR 初始化预印本}。仅将“置信度不足则等待”移植到 UWB，独立贡献有限。
+\newpage
+
+\titleline{理论核验：什么保证可以成立？}
+\sub{分支标签、航向精度和删路损失}
+\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/main.py}{Oursland 与 Mehrabian（RO-MAN 2024）}原文式 (33)--(38) 处理距离差及坐标变换。公开主程序从 Vicon 初态出发，未给出四路停止规则。当前以传感器初始化，航向起点相隔 $90\dd$，之后各路均可连续修正，可能多路同时正确或同时错误。
+
+设 $\mathcal F_t$ 为已到达的观测，$\tau$ 为首次满足条件的时刻，$A=\{\tau\le20\}$。若有互斥完备的真实类别 $H$ 和精确后验 $\pi_i(t)=P(H=i\mid\mathcal F_t)$，选中 $k=k(\tau)$，则
+\[
+ P(H\ne k\mid A)=\mathbb E[1-\pi_k(\tau)\mid A]\le\alpha
+ \quad\text{当 }\pi_k(\tau)\ge1-\alpha\text{ 且 }P(A)>0.
+\]
+这是按真实联合分布的贝叶斯结论，来自条件期望，不要求事先固定停止秒数。对同一个 $k$，丢弃质量 $M_t=1-\pi_k(t)$ 在 $\tau$ 后是有界鞅。由条件最大不等式，
+\[
+ P\!\left(\exists t\in[\tau,T]\ \pi_k(t)\le\tfrac12\ \middle|\ \mathcal F_\tau\right)
+ \le 2[1-\pi_k(\tau)] .
+\]
+因此真后验模型中，后来被其他路超过的概率也有上界。P99 的 97 次触发中有 8 次后来换过领先者，6 次末刻领先者不同。用实测权重代入上式右边平均约 0.73\%。这只是模型自洽性诊断，不是独立重复的显著性检验，也不代表换路就有害。
+
+\sub{为什么不能直接给当前分支这样的保证}
+实现采用 $w_k\propto\exp[-\sum_i(\frac12\log S_{ki}+\rho_H(r_{ki}/\sqrt{S_{ki}}))]$。同刻创新相关，逐项边缘评分没有给出完整联合似然；独立局部滤波也没有精确积分初态不确定性。即便真后验可得，初始扇区判断正确也不能保证当前偏置、倾角和航向误差达标。\emphc{99\% 只规定了触发阈值。}
+
+单标签量测由 $q=p+R\ell$ 决定。静止、无外部航向或位置约束、IMU 仅观测重力与零角速率时，取 $R'=R_z(\beta)R$、$p'=q-R'\ell$，观测分布完全相同。若在这组不可区分状态上令航向均匀，则任意仅用这些观测的停止规则，在有交接时当刻命中 $\pm15\dd$ 的概率仅为 $30/360=1/12$。这个极限说明普适限时保证不成立，不描述实测运动分布。
+
+\sub{可以直接校准的目标}
+令 $B$ 表示未达标，$P(B\mid A)\le r$ 等价于 $\mathbb E[\mathbf1_A(\mathbf1_B-r)]\le0$，另须有非零交接率。完整轨迹上一次性运行冻结规则，即可在独立同分布的标定单元上检验这个量，另报覆盖率。选择多个规则需控制多重检验。跨场地迁移没有自动保证。
+
+若关注删路，可把 $B$ 换成“冻结一路后比可改选少了达标时间”，也可直接研究达标时间损失的正部期望。只要分支互不反馈，用原始轨迹即可同时计算两个结果。通用风险控制已经能处理这类有界损失。真正缺失的是能否从当前测距和惯性信息推导对未来误差有用、且在独立场地仍有效的界。
+\newpage
+\titleline{同一组真实观测下，永久选路损失多少？}
+采用现有统一版无提示四路轨迹。主表为 AAU 35、ISAS 6、LSY 34、STAR-loc 52、VIUNet 16 窗。每窗 30 秒、20 Hz，权重来自既有滤波记录。按传感器时标回看首次触发，无新增扰动。保留原固定版另核验 192 窗，576 个旧停止时刻及对应 $J$ 全部复现。
+
+\sub{比较时保持分支、得分、停止前输出相同}
+入选路在停止当刻及随后含当刻 41 点的 RMSE 均需达标。航向限 $15\dd$，联合判据增加水平 $0.20$ m。令 $g_t(k)$ 表示第 $k$ 路当刻联合达标，$k_t$ 是当刻最高权分支。不可撤销选路相对继续逐时选优的损失用以下差值衡量，负值表示少了达标时间：
+\[
+ \Delta J_{\rm hard}=\frac{1}{500}\sum_{t\ge\tau}^{29.95\,{\rm s}}
+ \big[g_t(k_\tau)-g_t(k_t)\big].
+\]
+$\Delta J_{\rm soft}$ 的第二项换为原四路加权输出。两项分母固定为 5--29.95 秒的 500 个评分点，未触发记零差值。传播量按四路运行至 $\tau$、其后一路相对全程四路的时长估算，未计初始粗解等固定开销。
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+规则 & 触发 & 航向错 & 联合错 & 中位秒 & 传播量 & $\Delta J_{\rm hard}$ & $\Delta J_{\rm soft}$\\
+\midrule
+固定 5 秒&143&61&63&5.00&36.22\%&$-6.92$&$-7.08$\\
+固定 10 秒&143&46&57&10.00&48.98\%&$-3.38$&$-4.13$\\
+固定 20 秒&143&20&32&20.00&74.49\%&$-0.03$&$-0.23$\\
+有效分支数 $<2$&143&54&62&5.00&39.04\%&$-5.51$&$-6.50$\\
+合成标准差 $<0.262$ rad&130&34&43&7.58&49.19\%&$-1.58$&$-2.63$\\
+权重首达 95\%&129&36&47&7.20&48.94\%&$-1.38$&$-1.61$\\
+权重首达 99\%&107&25&32&8.40&58.60\%&$-2.82$&$-3.08$\\
+同一路持续 95\%&123&28&38&8.50&53.38\%&$-1.38$&$-1.48$\\
+同一路持续 99\%&97&19&21&9.40&63.85\%&$-1.20$&$-1.36$\\
+\bottomrule
+\end{tabular*}
+\end{center}
+{\small 前四个数值列为窗计数及触发时间中位数。后三列先平均同录制，再数据集等权；差值单位为百分点。有效数门限取总数一半，属本次对照设定。合成方差按圆均值计算分支内方差和分支间环绕离差。只移用判据，未复现外部系统全部逻辑。}
+
+\sub{常规策略已能节省部分计算，但没有交接保证}
+P99 在主表比原全程软输出少 1.36 点，按数据集内录制分层重抽两万次的描述区间约为 $[-2.72,-0.03]$ 点；6 窗减少、3 窗增加。相对可改选的硬输出仅 4 窗减少，分别为 32.8、23.6、4.8、0.8 点。两条较大损失来自 ISAS walk2 和 STAR-loc loop-3d\_s2。后者及另外两条 STAR-loc 案例不是三个独立场地。
+
+固定 20 秒可近似保持平均 $J$，但 32 窗未通过联合交接判据。项目尚无必须在某秒结束或四路超出目标硬件算力的实测要求。不能把传播量节省直接换算成应用价值。
+\newpage
+
+\titleline{实测案例、外推边界与投稿建议}
+\begin{center}\includegraphics[width=.98\linewidth]{cases.png}\end{center}
+{\small 竖虚线为 P99 停止时刻。横向浅色区域为航向误差不超过 $15\dd$。上图回看入选路的完整权重，停止后只有继续运行四路才能获得。蓝色点线依赖真值。两个案例是看过结果后选来解释机制的。}
+
+\textbf{左图有挽回空间。}11.90 秒时入选权重 0.9974，航向误差 $30.2\dd$，另一路当刻仅 $8.5\dd$。继续运行后软输出恢复，永久选路少 33.4 点。右图即使每刻按真值选航向误差最小的一路，从 6.75 秒起也始终超过 $15\dd$。左例 16.15 秒才出现最高权分支联合达标的时刻。两例表现不同。
+
+\sub{这些结果能外推多远？}
+主表按窗算 P99 的联合误交为 21/97，按录制和数据集等权后为 26.28\%。改为两秒内每一点均合格，误交升至 34/97。每条录制只取最早窗口，57 窗交接 35 次，误交 2 次；其他 86 窗交接 62 次，误交 19 次。最早窗包含 AAU 的 30 秒起点，不代表真实开机。即使把 35 次当成独立同分布的固定规则样本，2 次错误的单侧 95\% 二项上限仍为 16.9\%，高于旧研究参考值 10\%。这些是开发数据，不能提供认证。
+
+后段、STAR-loc 换标签、AAU 换标签、UTIL、Myhal 各自触发 14/18、8/9、4/22、248/310、42/46。相对可改选的硬输出，分别有 1、0、0、3、2 窗损失，最坏单窗见 UTIL（$-63.4$ 点）。Myhal 有两次触发缺完整短窗真值。各组单列，不把重叠录制当作独立重复。
+
+\sub{对 FUSION 2027 的建议}
+\emphc{保留这项证据，先不开发新剪枝器。}官方允许原创方法、系统和应用。当前更值得验证的是，真实任务是否要求提前交接，以及在相同交付率和计算预算下，独立校准的成熟规则能否控制误交和未来损失。若既有规则足够，或四路可一直运行且无需单解交接，应停止独立立题。仅当新场地反复出现可挽回的过早删路，并能证明测距信息与航向风险之间的新关系时，再考虑算法论文。
+\end{document}
