@@ -1,0 +1,171 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}定向漂移与稳定性 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 7}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{能否把坐标依赖解释成航向捕获机制？}
+\emphc{结论}\quad 不能。两包公式能估计同一数据换坐标后相差多少。幂律描述冻结姿态时的水平位置误差。在完整回放中，位置初差的影响可以减小，同时航向远离真值。现有证据适合整理成带有数学解释的复现与技术纠错材料。
+
+\sub{真实记录给出的反例}
+\link{https://github.com/Williamwenda/uwb_tdoa_sys_dataset}{Myhal} 布局二第 3 场 Batman，首个完整窗从第 1 秒开始。光学初始航向 $168.815\dd$，按参考值给定初始位姿和速度，未叠加初差，未改测量或原始世界基。五秒内光学最大位移 $0.148$ mm，航向极差 $0.019\dd$。使用该平台的杆臂和噪声，将数据直接送入作者公开类，结果如下。
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+设置&半秒估计&半秒航向误差&半秒位置误差&五秒估计\\\midrule
+原行，原群先验&$2.69\dd$&$-166.12\dd$&0.167 m&$1.34\dd$\\
+原行，物理独立先验&$35.61\dd$&$-133.20\dd$&0.180 m&$24.63\dd$\\\bottomrule
+\end{tabular}\end{center}
+在同一内核只替换观测导数，原群先验下半秒误差变为 $+10.82\dd$。同一设备后续运动中，光学角速度模长为 $0.5$--$8$ rad/s 的 540 段各长 0.1 s。与陀螺均值之差的模长中位数为 $0.109$ rad/s，水平安装轴翻转半圈后为 $1.677$ rad/s。该核查削弱了安装半圈颠倒的解释，不能消除所有标定误差。
+
+\sub{两种先验对量测方差的反应不同}
+主结果沿用 Myhal 膨胀方差 $0.025$。事后改用数据集默认 $0.01$ 和原代码的 $0.13$ m$^2$，保留 Myhal 杆臂。上述静止首窗在原群先验下，半秒误差分别为 $-170.04\dd$ 和 $-155.61\dd$。物理独立先验下则为 $-150.67\dd$ 和 $+7.61\dd$。所以原群结果对这三档设置稳健，物理先验的单窗结果敏感。三档下所有窗的换基差中位数，原群为 $3.29$--$10.02\dd$，物理先验为 $23.08$--$36.21\dd$。
+
+\sub{三个问题的证据强度}
+\textbf{创新性}\quad 未查到完全相同的两包公式。能保留的贡献是对特定观测行的可检验推导。幂律的主要渐近步骤已有数学先例。见第 7 页。
+
+\textbf{理论}\quad 奇部有定号，单侧校正无定号。指数可从周期序列推广到满足定量矩条件的非周期序列。两条结论都不保证航向恢复。见第 2、4 页。
+
+\textbf{普遍性}\quad 上轮 UTIL 的异常在 Myhal 的同源实现中出现。独立 Navlie 和两组一致导数对照均未显示该换基偏移。见第 3、5、6 页。
+
+\emphc{边界}\quad 19 条记录只有这一条首窗的绝对航向超过直角。它能否定无条件保证，不能估计自然冷启动故障率。实验没有修改生产算法或作者备份。
+\newpage
+\titleline{两包公式预测的究竟是什么？}
+\sub{观测行与推导条件}
+天线坐标 $q=p+R\ell$，距离差为到 B 的距离减到 A 的距离。$g$ 为该差对 $q$ 的梯度，$M_x=[-\sk x,0,I,0_6]$。创新取实测减预测，采用负左注入。与之配套的导数为 $H_c=-g\tr M_q$。\link{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{原文}式 (38) 印的是正向伴随，\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/inekf.py}{公开代码}在门控后右乘逆伴随，得到 $H_a=-(Rg)\tr M_p$。下文分析实际代码。
+
+只留竖轴姿态自由度，位置三维，物理先验 $\operatorname{diag}(a,sI_3)$，$a,s>0$。两条标量观测依次接收，梯度 $g,h$ 和初始残差 $z,w$ 均在初始点定义，方差均为 $r>0$。仿射量测，两包间无传播，首包改变均值后继续使用原群坐标的后验协方差。设 $Jx=e_3\times x$，$Q=R_z(\beta)$。比较初始航向为 $\pm\beta$ 的等价表达，$0<\beta<\pi$，各向量均拉回同一世界基。
+
+\sub{把正负两侧分别写出}
+首包因物理独立而只平移。正侧 $d=\lambda Qg$，负侧将 $Q$ 换成 $Q^{-1}$。定义
+\[
+ \lambda=\frac{sz}{r+s g\tr g},\quad C=sI-\frac{s^2gg\tr}{r+s g\tr g},
+ \quad b=\lambda h\tr Jg,\quad D=r+h\tr Ch+ab^2 .
+\]
+旧物理误差记为 $(\theta,\delta p)$。均值平移后，同一群扰动作用在新位置上，物理误差变成 $\delta p+\theta Jd$。第二行投影的姿态系数 $(Qh)\tr Jd=b$，位置方差为 $h\tr Ch$。正侧角增量为 $ab(w-\lambda h\tr Qg)/D$。由此得到
+\[
+ \Delta_\pm=E\pm O,\quad
+ E=\frac{ab}{D}\big[w-\lambda(\cos\beta\,h_{xy}\tr g_{xy}+h_zg_z)\big],
+ \qquad \boxed{O=-\frac{ab^2}{D}\sin\beta}.
+\]
+\emphc{可证与不可证}\quad $O$ 是两侧校正的半差，$b=0$ 时为零。两侧都沿初始符号的反方向转，当且仅当 $|E|<-O$。当 $b\ne0$ 时，$w$ 可改变单侧符号。这里指展开角的转向，跨越零点或包角边界后仍须另算真实误差。
+
+\sub{为什么原群先验不能直接套用？}
+设群位置扰动为 $\rho$，则加性位置扰动为 $\delta p=\rho+\theta Jp$。原群对角先验有 $\mathrm{Cov}(\delta p,\theta)=aJp$，首包就可以更新航向。物理独立先验则令 $\rho=\delta p-\theta Jp$，速度同理。两者只在特殊位置才给出相同的初始相关结构。第 3 页对实测增量的预测还忽略了倾斜、杆臂随姿态变化和两包间的传播，属于近似。
+\newpage
+\titleline{有定号的半差能否解释单次转向？}
+\sub{两次回放只有世界坐标不同}
+保留实际观测与初态，把世界基旋转 $-2\psi_0$ 得到另一表达，初始航向反号。正侧减负侧再除二为实测奇部。自然侧使用原来的一次回放。两包读数取第二包校正后的航向减初始航向，包到主值，包含首段 IMU 变化。公式使用初始天线点的两条实际梯度和残差，无拟合。
+
+原队列会在连续无线包间复用旧预测。299 窗中 152 窗首两包之间存在更新预测的 IMU 事件，物理独立先验下 151 窗两侧均接受两包。下表的绝对误差均以度计。其余窗口仍进入半秒评价。
+\begin{center}\small
+\begin{tabular}{llrrr}\toprule
+目标 & 预测量 & 符号相同 & 绝对误差中位数 & 平均绝对误差\\\midrule
+两侧半差 & 零 & --- &0.710&3.330\\
+& 其余四场半差中位数 &125&0.657&3.268\\
+& 奇部 $O$ &125&0.240&1.407\\\midrule
+原坐标下的角变化 & $ab w/D$ &130&1.695&5.245\\
+& 仅偶部 $E$ &135&1.258&4.468\\
+& 仅 $\operatorname{sgn}(\psi_0)O$ &77&3.622&9.387\\
+& $E+\operatorname{sgn}(\psi_0)O$ &136&0.806&2.772\\\bottomrule
+\end{tabular}\end{center}
+\emphc{125/151 的含义}\quad 公式在这 151 窗全预测负号，恒猜负也能得到相同分数。上轮 UTIL 的 185/205 也只能视为方向频数。更有区分力的是幅值。Myhal 上奇部与实测半差的秩相关为 0.796，五场逐场的平均绝对误差均小于用其他场中位数预测的误差。
+
+\sub{真实侧为什么只有一半向零？}
+预测的 $|E|$ 和 $|O|$ 中位数分别为 $4.20\dd$ 和 $0.44\dd$。原坐标下 77 窗向零，两侧同时向零仅 19 窗。第 2 页判据预测 18 窗，其中 13 窗正确，漏掉 6 窗。奇部对单侧符号的净增益只有一窗，但减小了幅值预测误差。即使朝坐标零点转，也可能远离物理真值。
+
+原群先验下 135 对有效，负半差只有 62 对。逐包刷新、物理先验下 298 对有效，243 对为负。这些子集的门控和事件条件不同，不能当作独立重复试验。
+\newpage
+\titleline{稳定性指数可以推广到哪些时变序列？}
+\sub{命题与假设}
+仅考察水平位置齐次误差。真实梯度 $g_i\in\mathbb R^2$，更新用 $u_i$，$r_i>0$。设 $V_0\succ0$，无过程噪声和门控，令
+\[
+ U_i=u_iu_i\tr/r_i,\quad W_i=u_ig_i\tr/r_i,\quad
+ V_n^{-1}=V_0^{-1}+\sum_{i=1}^nU_i,\qquad e_n=(I-V_n W_n)e_{n-1}.
+\]
+最后一步由标量增益 $V_{n-1}u_n/(r_n+u_n\tr V_{n-1}u_n)=V_n u_n/r_n$ 得到。假设 $U_i,W_i$ 有界，存在 $0<\delta\le1$ 及常矩阵 $G\succ0,C$ 满足
+\[
+ \sum_{i=1}^n U_i=nG+O(n^{1-\delta}),\qquad
+ \sum_{i=1}^n W_i=nC+O(n^{1-\delta}).
+\]
+设 $A=G^{-1}C$ 实相似于 $\alpha I+\gamma J_2$，$J_2$ 为逆时针直角旋转。允许一对共轭复特征值或标量阵。则对于未在有限步消为零的尾段，
+\[
+ \boxed{\|e_n\|=\Theta(n^{-\alpha})},\qquad \alpha=\tfrac12\operatorname{tr}(G^{-1}C).
+\]
+\sub{证明}
+矩阵求逆给出 $V_n=G^{-1}/n+O(n^{-1-\delta})$。令 $B_n=G^{-1}W_n-A$，$D_n=\sum_{i=1}^n B_i$，$T_n=I-D_n/n$。由第二个矩条件，$T_n=I+O(n^{-\delta})$ 最终可逆，且
+\[
+ T_n-T_{n-1}=-B_n/n+O(n^{-1-\delta}).
+\]
+代入 $e_n=T_n y_n$。用此差式抵消 $-B_n/n$，余下乘积误差是 $O(n^{-1-\delta})$，从而 $y_n=(I-A/n+O(n^{-1-\delta}))y_{n-1}$。转到相似基底，主项的两个奇异值同为 $\sqrt{(1-\alpha/n)^2+(\gamma/n)^2}$。故任意非零向量的单步范数比均为 $1-\alpha/n+O(n^{-1-\delta})$。取对数求和，余项绝对可和，换回原基即得双侧常数界。
+
+\sub{固定角是特例}
+若 $u_i=Qg_i$ 且 $Q$ 为固定平面旋转，真实二阶矩极限为 $G_g\succ0$，具有上述速率，则 $G=QG_g Q\tr$，$C=QG_g$，$A=Q$，$\alpha=\cos\beta$。满秩周期序列取 $\delta=1$。临界角只得范数同阶有界。不同实根、非平凡 Jordan 块、仅有长期平均而无速率者均未覆盖。有限数据不能证明这些无穷序列条件。
+\newpage
+\titleline{同一实现跨平台，独立实现作对照}
+\sub{先说明什么结果可以排除这种漂移}
+设 $S=R_z(\eta)$ 同转位置、速度、姿态和所有锚点，$D_S=\operatorname{diag}(S,S,S,I_6)$。若预测与此变换可交换、初始协方差同变、门控和事件次序不变、$H'D_S=H$，则创新不变，$K'=D_SK$。由左注入的共轭关系与协方差更新逐步归纳，拉回后的估计完全相同。因而两侧航向变化的半差恒为零。这是可检验的充分条件，与航向是否可观无关。
+
+一致行满足 $H'_cD_S=H_c$。原行给出 $H'_aD_S=-(RSg)\tr M_p$，一般不等于 $H_a$。违反充分条件本身不能证明每条轨迹都有偏移。以下直接比较换基前后拉回的航向差，以及未换基时的真实误差。
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+半秒，均为 299 窗 & 换基差中位数 & 换基差最大值 & 位置 $>1$ m & 五秒位置 $>1$ m\\\midrule
+原行，群先验 & $6.36\dd$&$177.25\dd$&84&210\\
+一致行，群先验 & $<10^{-9}{}\dd$& $<10^{-9}{}\dd$&2&2\\
+原行，物理先验 & $36.21\dd$&$179.73\dd$&26&194\\
+原行，逐包刷新 & $27.69\dd$&$178.56\dd$&27&190\\
+一致行，物理先验 & $<10^{-9}{}\dd$&$<10^{-9}{}\dd$&0&2\\
+Navlie，物理先验 & $<10^{-9}{}\dd$&$<10^{-9}{}\dd$&0&---\\\bottomrule
+\end{tabular}\end{center}
+\includegraphics[width=\linewidth]{direction.png}
+
+左图两组分别为 176 和 123 窗。原行、物理先验的五场近组中位数为 $15.3$--$22.0\dd$，远组为 $95.9$--$102.3\dd$。朝向与运动、链路和设备可能相关。右图只看原行、物理先验的有效两包。独立库没有植入原行，保留自己的门控与传播。其零效应限制了普遍性主张，也不证明其航向准确。
+\newpage
+\titleline{位置初差收缩时，航向也会恢复吗？}
+\sub{三个导数层次}
+固定角模型用每包光学位置的天线梯度和初始角，按第 4 页连乘，$V_0=0.01 I$。时变对照分别用光学瞬时航向，或三维 $R_i g_i$ 后取水平分量。它们都没有跟随估计姿态。以下为沿原行、物理先验估计轨迹的条件导数和全导数。
+
+对本包固定已实现增益、输入姿态和协方差，允许标量创新随位置变化。令 $u=Rg$，$V=M_p P M_p\tr$，$d=Vu/(r+u\tr Vu)$。单位创新的左增量为 $(\omega,v_p)$，则 $d=\omega\times p+v_p$。记实际注入旋转为 $L$，由一参数群作用有 $\omega\times p^++v_p=Ld$，于是
+\[
+ \left.\frac{\partial p^+}{\partial p}\right|_{\text{固定增益}}=L(I-dg\tr),\qquad
+ \det\big[L(I-dg\tr)\big]=1-g\tr d.
+\]
+保留实际重用预测与地面约束，累乘后取水平块。两种等价写法的归一化乘积差小于 $2.8\times10^{-13}$。全导数另从头重跑，允许增益、姿态、偏置与协方差全部响应。对初始水平位置做中心差分，并同步映射物理先验到群坐标。
+
+\includegraphics[width=\linewidth]{trajectory.png}
+
+\emphc{静止首窗}\quad 估计航向在 61.8 ms 首次进入 $\pm90\dd$ 内，之后仍有反复。半秒时，固定角、条件、完整三种水平最大奇异值依次为 46.14、1.261、0.245，五秒为 433.1、$1.14\times10^{-9}$、0.260。位置对初差不敏感仍可有偏差。该例反驳把简化模型直接外推到整机的判断，未反驳第 4 页的命题。
+
+\sub{预测完整位置导数的最大奇异值是否大于 1}
+以放大和未放大的召回率均值评分。半秒可核验 292 窗，放大 97 窗。仅看起始角是否过直角、固定角、时变航向、三维、条件导数的得分分别为 0.748、0.753、0.761、0.763、0.748。五秒 185 窗中放大 81 窗，依次为 0.578、0.578、0.591、0.596、0.562。这里只是在检验有限时间的位置敏感度。
+\newpage
+\titleline{哪些结果足以支持投稿？}
+\sub{查新结论及相邻工作}
+\textbf{航向偏移。}\link{https://arxiv.org/abs/1903.05384}{Brossard 等}已从对称性研究一致性。\link{https://arxiv.org/pdf/2507.04568v2\#page=8}{Ge 等，Remark 4.10} 指出显式重置可能向不可观方向混入信息。这里作者没有显式重置。第 2 页的窄贡献是把错配行、更新平移和沿用群协方差联系起来，导出两次坐标表达间有定号的差。查阅中英文相关研究、原文及公开实现，未找到同一闭式；检索覆盖不足以宣称首创。
+
+\textbf{位置指数。}\link{https://doi.org/10.1109/78.285659}{Snyder 与 Hansen} 在 filtered-x LMS 中已有相位直角界及余弦效应，所用步长和系统不同。\link{https://doi.org/10.1002/sapm1987773195}{Benzaid 与 Lutz} 研究了扰动差分系统的渐近表示。\link{https://arxiv.org/pdf/1602.06203\#page=12}{Janson，式 (5.2) 和引理 5.2} 的复标量乘积取 $z=-e^{i\beta}$，非零尾段的模即与 $n^{-\cos\beta}$ 同阶。它没有推导本问题的 $G^{-1}C$。可保留的是错配递推到该乘积的归约及条件，单独把余弦指数作为核心创新很弱。
+
+\sub{复核条件与选择效应}
+Myhal 布局一第 1 场只作历史标定。其余五场 19 条记录从首个公共整秒开始，每五秒重启一次。301 窗中 2 窗评分或初态所需光学间隔超过 0.1 s。起始速度由 $\pm0.05$ s 位置差得到。物理先验姿态标准差 $(0.01,0.01,1)$ rad，位置 0.1 m、速度 0.01 m/s。杆臂 $(0,0.03,0)$ m，方差 $0.025$ m$^2$。四次原类五秒逐事件核对的航向和位置最大分量偏差小于 $1.3\times10^{-13}$。
+
+位置微分步长 $10^{-4}$ 和 $5\times10^{-5}$ m，分支需全程相同，差范数不超过细步结果范数与 1 较大者的千分之一。半秒 7 窗、五秒 114 窗发生分支变化，后者含 73 个大角窗。配对的 185 窗上，固定角模型在两个时点的分类逐窗等于直角阈值，得分 0.720、0.578。再要求每包光学间隔合格，五秒余 176 窗，结论相同。场次曾用于开发，窗有关联，不作独立显著性推断。
+
+\emphc{投稿判断}\quad \link{https://www.fusion2027.org/call-for-papers}{FUSION 2027} 接受原创实验研究。现有证据支持复现与纠错，尚不支持普遍航向捕获理论。若后续有独立公开实现自然出现同类偏移，或能预先预测未见实测中的真实恢复与失败，再重评研究稿。没有必要为扩大适用面而植入错误。
+\end{document}
