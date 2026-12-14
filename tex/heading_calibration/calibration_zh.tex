@@ -1,0 +1,92 @@
+% First run plot_calibration.py. Compile twice using XeLaTeX.
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+\usepackage[left=18mm,right=18mm,top=16mm,bottom=18mm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\definecolor{ink}{HTML}{163349}
+\definecolor{sea}{HTML}{007567}
+\definecolor{rust}{HTML}{B14728}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\small\color{ink}单标签 IMU / UWB 不变滤波\quad 航向可信度与连续交接\quad 2026 年 12 月 14 日}
+\fancyfoot[R]{\small\color{sea}\thepage\;/\;3}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+\renewcommand{\arraystretch}{1.13}
+\newcommand{\head}[1]{{\LARGE\bfseries\color{ink}#1\par}}
+\newcommand{\lead}[1]{{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{{\bfseries\color{rust}#1}}
+\begin{document}
+\head{01\quad 如何在重启后复核刚才收到的航向}
+\lead{10 秒时，坏提示识别由 19/30 提高到 23/30，好提示误拒由 30/281 减至 26/281}
+Oursland 与 Mehrabian（2024）的原方法维护单个不变滤波状态。沿用项目的四条全圆宽分支及一条提示窄分支，冻结上一版运动噪声与倾角处理。用截至 $t$ 的数据重新估计前缀末的航向，检验它与收到的提示 $\mu$ 是否相符。
+
+令 $t_0=0.60$ s。只积分 $t_0$ 后至当前的陀螺增量 $\Delta R_t$，扣除前缀偏置。由全圆分支当前的姿态 $R_{jt}$ 和稳健预测损失 $L_{jt}$ 形成圆均值，计算提示偏差 $d_t$。
+\[
+ \phi_{jt}=\operatorname{yaw}(R_{jt}\Delta R_t^\top),\quad
+ \pi_{jt}=\frac{e^{-L_{jt}}}{\sum_{k=1}^{4}e^{-L_{kt}}},\quad
+ d_t=\left|\operatorname{wrap}\left(\arg\sum_j\pi_{jt}e^{i\phi_{jt}}-\mu\right)\right|.
+\]
+用分支内航向方差与分支间圆角差平方的加权和近似 $v_t$，取 $q_t=15^\circ/\sqrt{(15^\circ)^2+v_t}$。特征 $x_t$ 包括历史分歧、$q_t$、经 $q_t$ 加权的偏差、角距、两对分支冲突和稳健损失差。越不确定，偏差项的作用越小。在线只计算当前分数，模型参数在离线训练后固定。
+\[
+ s_t=\theta^\top x_t,\quad p_{\rm aug}=\sigma(s_t),\qquad
+ p_{\rm nat}=\sigma(s_t+b_{\rm nat}).
+\]
+增强训练的自然、$\pm30^\circ$、$\pm60^\circ$ 样本总权重分别为 75\%、20\%、5\%。按来源整组留出，LSY 与 UTIL 同折。对每个外层训练集再按来源留一，在自然交接预测上拟合截距 $b_{\rm nat}$。参考航向仅进入离线标注和评分。
+
+\includegraphics[width=\linewidth]{diagnosis.png}
+
+\textbf{自然概率与告警分开评价}\quad 同刻参考覆盖五组中的 53 窗、UTIL 231 窗、Myhal 27 窗。以 $15^\circ$ 为坏提示界限，10 秒时旧窄路权重用作概率的 Brier 分数为 0.1126，经自然频率修正后为 0.0614，十等宽分箱的平均校准误差从 0.1008 降至 0.0528。旧权重原本没有校准。将误信代价设为误拒的两倍，按 $p_{\rm aug}<2/3$ 告警，得到页首计数。实际偏向全圆的计数为 21/30 和 28/281。
+
+\key{适用边界}\quad 若直接按 $p_{\rm nat}<0.5$ 告警，仅识别 8/30。对全部提示分别加减 $30^\circ$ 时，622 次中有 602 次超限，自然频率修正后的 Brier 分数反而为 0.558，旧权重为 0.226。自然概率仅用于诊断，不反馈到已冻结的发布规则。
+
+\newpage
+\head{02\quad 把每次实际发布的姿态交给下一次重启}
+\lead{中等偏角下有小幅收益，频繁重启仍未超过上一版}
+保留上一版窄路相对全圆的分数 $S_t$，用等权平均合并两种对数优势。令 $e_t$ 为窄路相对四宽路平均预测似然的稳健对数分数。即使初始提示正确，窄路自身也可能发散，故当 $e_t<-12$ 时额外衰减其发布质量。
+\[
+ e_t=-L_{nt}-\log\!\left(\tfrac14\sum_{j=1}^{4} e^{-L_{jt}}\right),\qquad
+ w_t=\sigma\!\left(\frac{s_t-\log 2+\operatorname{clip}(S_t,-4,4)}2\right)
+       e^{\min(0,e_t+12)} .
+\]
+宽路获得权重 $(1-w_t)\pi_{jt}$。位置取加权和，旋转矩阵投影回 $SO(3)$。每路滤波独立递推。两组证据共享测距，$w_t$ 只表示分支权重。
+
+\textbf{单次交接}\quad 使用同一历史航向和相同运动模型。$J$ 为 5 至 29.95 秒内水平误差不超过 20 cm 且航向误差不超过 $15^\circ$ 的时间占比。均先按录制平均，五组按数据集等权，Myhal 同场人员均值再按场次等权。正负偏角各算一次，再在同一录制内平均。
+
+{\small\centering
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+重启来源 & 自然交接数 & 自然 $J$（\%）旧 / 新 & $\pm30^\circ$ 的 $J$（\%）旧 / 新 & 偏角收益（百分点）\\
+\midrule
+五组绝对测距 & 87 & 82.41 / 82.39 & 64.67 / 66.09 & $+1.42$\\
+UTIL & 231 & 83.95 / 83.99 & 69.16 / 70.16 & $+1.00$\\
+Myhal & 27 & 80.62 / 80.67 & 79.99 / 79.98 & $-0.01$\\
+\bottomrule
+\end{tabular*}\par}
+\includegraphics[width=\linewidth]{chains.png}
+
+\textbf{递归交接}\quad 156 条序列共 348 次交接，含额外标签的 3 次。每次从上一窗实际发布的姿态取重启前 50 ms 的值，再按新前缀陀螺传递。历史分歧仍由全圆路计算。后续 192 次交接中，五组 32 次的 $J$ 从 81.17\% 升到 82.14\%，UTIL 152 次从 83.98\% 到 84.01\%，Myhal 8 次从 73.65\% 到 73.83\%，后者仅涉及两场。
+
+\textbf{压力测试}\quad UTIL 的 79 条飞行改为每 10 秒重启，在各段 5 至 9.95 秒评分。851 次自然交接，最长 11 次，旧版 76.44\%，本轮 75.88\%，最坏水平 RMSE 约 0.50 米。左图以录制为单位分层配对重采样两万次。区间未补偿开发选型。未获得长期稳定性的统计优势。
+
+\key{中等偏差的代价}\quad 10 秒时，外加 $\pm30^\circ$ 的 602 个坏提示中，旧版有 431 个偏向全圆，本轮为 441 个。在剩下 20 个仍然正确的提示中，误拒从 5 个增加到 7 个。
+
+\newpage
+\head{03\quad 外部过渡飞行中，正确航向仍无法保证位置}
+\lead{INSANE 留出飞行的 17 个可评分交接窗，联合达标率只有 3.1\%}
+采用克拉根福大学 \href{https://www.aau.at/en/smart-systems-technologies/control-of-networked-systems/datasets/insane-dataset/}{INSANE 公开数据}，保留原始 PX4 IMU 和三个锚点的有效测距。仅用过渡飞行 1、2 估计公共时间偏移和锚点，固定后评价飞行 3。联合估计杆臂及逐锚常偏时多项触及边界，因此使用仅拟合锚点的模型，杆臂和常偏设为零。参考时移为 $-7.5$ ms。训练两段交叉检验的测距残差中位数约 0.20 米。属于独立录制的外部迁移检验，缺乏完整外参和硬同步保证。
+
+按整数秒检查每个可容纳 30 秒的起点。253 个起点中，57 个能在 0.6 秒内收到三锚，45 个存在相隔 7 至 30 秒的可用前窗，17 个有完整同坐标系参考。若只使用非重叠固定起点，9 窗中仅 1 窗满足启动条件，其交接后 $J=0$。另取室内第 3 条的前 60 秒重新标定，后段仅作为同录制诊断。滑动窗口大量重叠，不能作为独立样本。
+
+\includegraphics[width=\linewidth]{field.png}
+
+对齐后，留出飞行全部可匹配测距的绝对残差中位数为 0.103 米。对三锚均有效的历元，在参考位置 $p$ 计算方向矩阵 $H$。令单次测距噪声标准差 $\sigma_r=0.15$ 米，估算单帧水平误差尺度
+\[
+ H_{i,:}=\frac{(p-a_i)^\top}{\|p-a_i\|},\qquad
+ s_{xy}=\sigma_r\sqrt{\operatorname{tr}\left([(H^\top H)^{-1}]_{1:2,1:2}\right)}.
+\]
+过渡飞行中位数为 0.711 米，室内后段为 0.220 米。这是单帧局部线性尺度，不能用作融合精度的下界。过渡飞行的参考旋转增量与陀螺三轴相关系数约为 0.49、0.60、0.79，时标和姿态参考也存在不确定性。
+
+\textbf{定位失效诊断}\quad 留出过渡飞行上，旧版和本轮 $J$ 分别为 3.2\%、3.1\%，本轮水平 RMSE 中位数 6.44 米。单独用参考初始姿态、位置和速度替代启动估计，$J$ 仍只有 3.1\%。该特权诊断不进入主结果。室内后段的航向达标率为 99.5\%，水平达标率仅 19.9\%。
+
+\key{可信度未能直接迁移}\quad 过渡飞行自然提示 17 个均在 $15^\circ$ 内，风险判据误报 10 个，实际偏向全圆 2 个。外加 $\pm30^\circ$ 后，判据识别 23/34，旧权重识别 8/34。下一步应联合检验测距方向、时间覆盖和位置可辨识性，避免把位置失效归因于航向先验。
+\end{document}
