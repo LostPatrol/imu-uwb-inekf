@@ -1,0 +1,145 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}航向恢复与解析候选 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 5}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{两项选题核查：哪些结果值得继续追？}
+\emphc{建议只推进 A 的归因实验。B 保留为求解器对照。两项当前都不宜直接投稿。}
+
+\sub{A\quad 大航向初差恢复是否依赖世界坐标的选取？}
+\link{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian（RO-MAN 2024）}报告初始相差 $180\dd$ 时，InEKF 和 ESKF 航向 RMS 分别为 0.08 和 1.34 rad。按公开实现，原坐标下我们也看到良好恢复。但将同一物理实验的水平坐标轴转半圈，结果大幅改变。这个控制不要求制造恶劣运动、额外噪声或错误初值。
+
+\sub{B\quad 单个解析候选能否提高定位精度或缩短等待时间？}
+现有绝对测距初始化在测试配置上，以一次精化达到均匀四起点的最优已测目标值，且比四起点快。普通单起点已经解释绝大部分收益。还需区分优化目标、定位真值、总计算时间和首次可用时刻四个指标。
+
+\begin{center}
+\includegraphics[width=\linewidth]{paired.png}
+\end{center}
+{\small 左图每行仅换世界基，角度标记初始对数向量的附加量。C1、C2 为两条 trial4，M1--M3 为布局四手动飞行。右图每行比较同一目标函数的两种起点。标记为轨迹、末时刻/时长（秒）、全部八锚 A 或下层四锚 L、参考角。右图向右移动表示误差变大。两图的角度含义不同。}
+
+\sub{证据范围}
+A 新跑 5 条 UTIL 飞行共 20 个短回放及两条的首包检查，另核对 8 条历史回放。B 重算 Delft 和 QDrone 的既有逐窗记录，未重新求解。均为回顾性分析。未改作者代码、当前滤波器或原稿。第 2--3 页为 A，第 4--5 页为 B。
+\newpage
+\titleline{A \quad 从原文、注入约定到可检验条件}
+\sub{必须按实际注入求导}
+原文式 (33)--(38) 定义距离差，式 (37) 取预测减实测，式 (38) 印作 $H^r=H^l\operatorname{Ad}_{\hat X}$。\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/inekf.py\#L275-L309}{公开代码}先用未变换的行门控，再右乘 $\operatorname{Ad}_{\hat X^{-1}}$，取 $z=y-h$ 并左乘 $\exp(-(Kz)^\wedge)$。单凭残差符号不能判错。令
+\[
+ q=p+R\ell,\quad h=\|q-a_B\|-\|q-a_A\|,\qquad g=\nabla_q h .
+\]
+对 $X_{\rm true}=\exp(-\xi^\wedge)\hat X$，有 $\delta q=\sk q\,\delta\theta-\delta p$。按姿态、速度、位置、偏置排列，一致导数与代码实际行分别为
+\[
+ H_c=[g\tr\sk q,0,-g\tr,0_6],\qquad
+ H_a=[g\tr R\tr\sk p,0,-g\tr R\tr,0_6]=g\tr B .
+\]
+把 $R,v,p,a$ 同时左乘绕竖直轴的 $S$，$D=\operatorname{diag}(S,S,S,I_6)$，$P'=DPD\tr$。由 $\sk{Sp}=S\sk p S\tr$，
+\[
+ H'_cD=H_c,\qquad H'_aD=(Sg)\tr B.
+\]
+即便杆臂为零，后者平移块仍为 $-g\tr S\tr R\tr$。从原文到代码的差异与实际行不匹配注入是两件可分开验证的事。
+\sub{什么时候换基会反转单次校正方向？}
+固定先验，对已通过门控的一包，令 $A=H'D$、$r>0$ 为标量测量方差。更新后只复算同一观测的残差，不再融合。若 $z\ne0$，
+\[
+ \frac{z^+}{z}=1-\frac{H_c P A\tr}{A P A\tr+r}+O(|z|).
+\]
+一致行的一阶比值在 $(0,1]$。对作者行，令 $w=BPH_c\tr$，$S=R_z(\phi)$，分子为
+\[
+ n(\phi)=(Sg)\tr w=c+\rho\cos(\phi-\phi_0),\quad
+ c=g_z w_z,\quad \rho=\|g_{xy}\|\,\|w_{xy}\|.
+\]
+\emphc{存在两种世界基使一阶校正方向相反，当且仅当 $|c|<\rho$。}
+这是因为分母始终为正，分子值域为 $[c-\rho,c+\rho]$。$n<0$ 预测有符号比值大于 1。判据条件是同一物理先验、两基均接收该包。它不保证有限残差下的精确符号，也不预测整段收敛。
+\newpage
+\titleline{A \quad 实测回放与理论边界}
+\sub{新回放：同一个物理初态，换基后再逆变换评分}
+沿用\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/main.py}{作者主程序}的真值辅助位置和姿态、原对角群先验（航向标准差 1 rad）、量测方差 $0.13\,{\rm m}^2$ 和原生事件队列。先在原基给姿态对数向量第三分量加 $0$ 或 $\pi$，再整体换基。后者实际初差绝对值在 $179.98\dd$ 至 $180\dd$。半圈换基时 $P$ 数值完全相同。取前 45 s，评 5--44.95 s，20 Hz，每行每种条件 800 点。
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+&\multicolumn{2}{c}{不加扰动，航向 RMSE (°)}&\multicolumn{2}{c}{加 $\pi$，航向 RMSE (°)}\\
+UTIL TDoA2 &原基&半圈&原基&半圈\\\midrule
+布局一 trial4 &3.87&151.37&28.28&176.10\\
+布局二 trial4 &0.51&158.36&16.36&175.76\\\midrule
+布局四 manual1 &4.15&175.19&4.12&171.77\\
+布局四 manual2 &6.58&175.61&7.72&170.63\\
+布局四 manual3 &2.19&172.50&4.21&173.82\\\bottomrule
+\end{tabular}
+\end{center}
+布局四为看过前两条后追加的 trial7 全部三条手动 TDoA2。布局一对准时两基均接收 21\,367 包、零拒包，三维姿态 RMSE 从 $4.27\dd$ 变为 $151.37\dd$，水平 RMSE 却从 4.72 降至 3.96 cm。拒包差异、航向包角与位置失准均不能单独解释该例。
+\sub{首包与后续恢复提供不同信息}
+C1、C2 对准时，原基至半圈的实测 $z^+/z$ 分别为 $0.046\to1.957$、$0.045\to1.955$。两包各取两种初差，每度复算一次原类更新。四组均满足 $|c|<\rho$，每组各有 180 个方向比值大于 1，逐点分类与一阶式一致；连续数值最大差 0.0232。共用两个首包，不能计为 1\,440 个独立样本。反例是 C1 加 $\pi$ 时比值 $1.970\to0.022$，整段表现却倒过来。
+
+历史 8 条 trial2 改用传感器初值、共同物理先验 2 rad 及一致门控。加 $180\dd$ 时原行在 $0/90/180\dd$ 三基下中位数为 $8.41/62.56/165.42\dd$，一致行均为 $105.64\dd$。恢复协变性本身不保证大角度捕获。
+
+\emphc{下一关} \quad 按原文 16 个角度和布局四全程，复核原 ESKF、作者类及一致行。分别对照原先验与同物理先验，分开门控和更新，检验相对排名。若只剩一处实现差异，止于复现说明。现有短窗无法推翻原文原基数值。
+\newpage
+\titleline{B \quad 平移消元与已有四自由度问题}
+\sub{最接近的代数先例}
+\link{https://pmc.ncbi.nlm.nih.gov/articles/PMC6832560/}{Molina Martel 等（2019），式 (14)--(15)} 用视觉轨迹和距离求恒定平移与航向。记锚点 $a_i=(A,B,C)$，局部位移 $d_i=(x,y,z)$，平移 $t=(u,v,w)$，$s=(\cos\psi,\sin\psi)\tr$，$r_i$ 为距离。在无噪声且平移恒定时，其方程可写为
+\begin{align*}
+ b_i&=r_i^2-\|a_i\|^2-\|d_i\|^2+2Cz,\\
+ b_i/2&=[-A,-B,z-C]\,t+[-Ax-By,Ay-Bx]\,s\\
+ &\quad+x L_1+y L_2+L_3/2,\\
+ (L_1,L_2)&=(u\cos\psi+v\sin\psi,v\cos\psi-u\sin\psi),\quad L_3=\|t\|^2 .
+\end{align*}
+将现稿中的多项式次数置 $K=0$，按列重排，方程逐项相同。相同范围限于无噪声展开，不包括后续求解、权重、传感器或可解条件。现稿相关工作应补该文。\link{https://arxiv.org/abs/2405.12577}{Fu 等}也已研究里程计和距离的四自由度变换，采用线性估计、投影和非线性精化。
+\sub{现稿还剩哪些区别？}
+单标签异步绝对测距下，重力对准 IMU 提供 $d_i$，初速未知。取 $p_i=c_0+\tau_i c_1+R_z(\psi)d_i$。令 $C_i=[-Ax-By,Ay-Bx]$，$D_i=[-A,-B,z-C]$，干扰列为
+\[
+ N_i=[1,\tau_i,\tau_i^2,x,y,\tau_i x,\tau_i y,D_i,\tau_i D_i].
+\]
+释放交叉项约束，令 $y_i=(b_i-\sigma_i^2)/2$，固定权重 $W$。记 $Q=I-(WN)(WN)^\dagger$，由线性最小二乘消元得
+\[
+ \min_{\|s\|=1}\|QWy-QWC s\|^2 .
+\]
+角度目标只含一、二次谐波及常数。半角代换后驻点方程至多四次，需另查 $\pi$。无噪声下 $\operatorname{rank}(QWC)=2$ 足以唯一恢复 $s$。若干扰秩为 13，该充分条件至少要 15 包。水平位移若为时间仿射，两列完全被吸收。不能由此推出原测距问题的最少包数或全局最优保证。
+
+\link{https://doi.org/10.1109/LRA.2020.2970952}{Pacholska 等}已用轨迹基和平方测距提升，\link{https://arxiv.org/abs/2309.09011}{Goudar 等}有不同传感器配置的带保证初始化。尚可主张的是特定 IMU 位移、未知初速与一次候选的组合。单独把平方展开、消元、圆约束或后续精化当作创新，证据不足。
+\newpage
+\titleline{B \quad 目标值改善能否转化为定位收益？}
+\sub{按真实窗口重计}
+Delft 有 6 次飞行、66 个窗口，每窗两种布局和四个参考角，共 528 个相关配置。这里改变参考角会改变普通起点的物理朝向，与 A 的同初态换基不同。以三法同配置最低已测代价 $J_*$ 为基准，$J-J_*>10^{-4}(1+J_*)$ 记为未达到。保留求解器未报成功的最后结果，全局最优未知。
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+方法 & 未达到/528 & 未报成功 & 水平 RMSE (m)& 平均函数评估 & 默认角未达到/132\\\midrule
+单起点 &7&3&0.1544&68.8&0\\
+解析候选 &0&4&0.1590&62.1&0\\
+均匀四起点 &0&0&0.1590&163.8&0\\\bottomrule
+\end{tabular}
+\end{center}
+7 个差异配置只涉及 3 次飞行的 5 个窗口，6 个在下层四锚，6 个在 $180\dd$。解析候选在其中 6 个的水平误差更大，例如三角轨迹末时刻 5 s、时长 4 s、下层四锚、$90\dd$，代价 $353.29\to252.89$，误差 $19.76\to54.51$ cm。未据此推断总体劣势。另在 QDrone 同偏置目标 30 窗中，唯一差异窗的棱镜代理误差也由 3.504 变为 3.602 m。
+
+\sub{计算收益取决于实际需要替代谁}
+18 个同机计时窗均为全部八锚、参考角零、末时刻 10 s。四法均达到已测最低目标的容差。串行求解时间含候选生成，单位 ms。
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+&单起点&解析候选&均匀两起点&均匀四起点\\\midrule
+中位数&30.62&30.74&76.34&135.37\\
+95 分位&65.27&79.80&164.29&312.57\\\bottomrule
+\end{tabular}
+\end{center}
+解析候选减少起点依赖，跨四参考角水平误差大小的最大极差由 34.75 cm 降到 0.066 cm。计时窗没有覆盖 7 个差异配置。现稿的独立冷启动对照中，\link{https://arxiv.org/abs/2301.09033}{SFUISE} 的本地适配在两组数据上均更早确认可用位置。Delft 缺独立航向真值。
+
+\sub{投稿判断与停止条件}
+\link{https://www.fusion2027.org/call-for-papers}{FUSION 2027} 选题评估：优先 A。\link{https://arxiv.org/abs/1410.1465}{InEKF 局部稳定性}不保证半圈恢复，\link{https://arxiv.org/abs/1702.06680}{坐标变换一致性检查}已有先例。应检验失配是否改变实测方法排名，并形成可迁移判据。B 暂停扩展，除非有独立真值的自然启动表明单起点确实失效、两起点仍有代价且解析候选改善实际交付。查新未发现直接更正原文的公开论文，不据此主张首创。
+\end{document}
