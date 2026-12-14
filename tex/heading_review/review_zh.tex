@@ -1,0 +1,137 @@
+\documentclass[a4paper,UTF8,11pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}未知航向启动核验 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 5}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{未知航向启动：四路方法的贡献有多大？}
+\emphc{建议暂缓按“新型多假设 InEKF 初始化”投稿。}无航向提示的需求有实测支撑。四路在大初差下比单路可靠，也领先两个本地扩展的文献实现。证据较弱的部分是方法首创性、相对相同条件四路的增益，以及有限时间内能否可靠交接。
+
+\sub{把三个问题分开回答}
+\textbf{需要覆盖全圆吗？}五组绝对测距共 143 窗，97 窗在首个评分时刻的参考航向距零度超过 $15\dd$。此组四路比单路高 28.42 个百分点；另 46 窗高 6.80 点，区间跨零。起点角与场地、运动相关，分组不能证明因果。仅看录制起点 44 窗，差为 $+24.67$ 点，区间 $[15.48,33.44]$，不含 AAU。
+
+\textbf{四路如何实现才有优势？}保留前端与传播，仅把群校正和重置（GG）换为物理坐标校正和重置（EE），联合达标占比 $J$ 从 73.11\% 变成 74.34\%。删去部分初始化步骤，简化四路 EE 仍为 71.17\%。两项配对差的区间均跨零，尚不能证明特定组合有稳定增益，也不能据此认定等效。
+
+\begin{center}\includegraphics[width=.97\linewidth]{effects.png}\end{center}
+{\small 横线为按录制分层配对重抽的 95\% 百分位区间。首行双方均按之前已发布的状态预测新测距，累积 Huber 损失后选一路。其余各行均由完整 GG 的软输出减对应对照。}
+
+\textbf{能否只运行几秒？}在 5 秒后的首个发布时刻永久保留当时得分最好的一路，$J$ 为 65.89\%。全程可改选的硬选路为 72.85\%，全程软输出为 73.11\%。后续继续保留候选具有实测价值，软输出相对硬选路只高 0.26 点。
+
+\sub{阅读边界}
+全篇仅研究无历史、无外部航向提示的单标签 IMU/UWB。旧实验中带历史窄路的重启结果不进入主表。主表冻结旧方案，另列当前自适应版本。未改滤波器、标定或稿件。没有新的独立盲测。
+\newpage
+\titleline{与原文的差别及可证范围}
+\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/main.py}{Oursland 与 Mehrabian（RO-MAN 2024）}原文式 (24) 为 Joseph 更新，式 (33)--(38) 处理距离差与坐标变换。公开主程序从首帧 Vicon 位置、姿态构造初值并可叠加误差。这里以传感器前缀替代外部初态，主表采用绝对距离。原文的大初差实验与这里的冷启动任务有交集，但输入条件不同。
+
+\sub{一枚标签的静止反例}
+令标签位置 $q=p+R\ell$，锚点为 $a_i$，已知杆臂为 $\ell$，则
+\[
+ h_i=\|q-a_i\|,\quad h_{ij}=h_j-h_i,\qquad
+ R'=R_z(\alpha)R,\quad p'=q-R'\ell .
+\]
+静止且 IMU 只测重力和零角速率时，任意 $\alpha$ 均保持 $(R')\tr g=R\tr g$、$q$ 与全部测距不变。未知 IMU 位置可抵消杆臂导致的位置变化。固定姿态、未知匀速的理想直线运动也有同样对称性。因此仅靠增加假设无法保证限时恢复。运动打破这个反例后，仍须检查锚点几何、偏置和具体激励。
+
+\sub{四路计算改变了什么}
+用 0.60 秒绝对测距做带速度正则的稳健匀速拟合，得到标签末端位置、速度及近似协方差。对具有三维跨度的锚阵，沿最弱奇异方向增设两个初值；若候选相距超过 0.15 米，可用至 1.20 秒的测距复核，延后发布。该段随后参与滤波，不能把复核和更新视为独立证据。
+\[
+ R_k=R_z(\phi+2\pi k/K)R_{\rm tilt},\quad
+ p_k=q-R_k\ell,\quad v_k=v_q-R_k(\bar\omega\times\ell),\quad
+ \sigma_\psi=\frac{2\pi}{K\sqrt{12}} .
+\]
+$\bar\omega$ 为前缀去偏平均角速率。通过雅可比传递杆臂、偏置与位置速度相关性。$K=4$ 时标准差约 $26\dd$，只匹配均匀扇区二阶矩。若把各路理解为等权包裹高斯，利用高斯特征函数可得
+\[
+ \big|\mathbb E e^{\,\mathrm i K\psi}\big|
+ =\exp(-K^2\sigma_\psi^2/2)=e^{-\pi^2/6}\simeq 0.193,
+ \qquad \text{全圆均匀分布的同阶矩为零。}
+\]
+这解释了为什么不能从均匀布点推出连续旋转不变性。该计算并未证明实测相位敏感性全由先验引起。
+
+\sub{权重的含义}
+$L_k=\sum_i[\tfrac12\log S_{ki}+\rho_H(r_{ki}/\sqrt{S_{ki}})]$，$w_k\propto e^{-L_k}$。同刻各测距用同一先验计算边缘方差，拒收项仍计分。忽略同刻创新相关性，权重未经概率校准。发布时位置加权，姿态取 $\Pi_{SO(3)}(\sum_k w_kR_k)$，独立分支继续传播。等权同倾角四路的姿态和可退化为秩一，投影航向不唯一。
+\newpage
+
+\titleline{先行工作覆盖了哪些主张}
+截至 2026-12-15，检索中英文论文、预印本、源码、专利公开和会议征稿。检索组合含 UWB/IMU、range-only、large initial uncertainty、alignment、multi-hypothesis、Gaussian sum、航向初始化及多假设对准。优先核实正文和源码。未穷尽付费数据库，未发现完全同构实现不能当作首创证明。以下题名和代码可点击。
+
+\sub{全圆候选、分支评分和输出}
+\textbf{最直接的工程先例。}\link{https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/EKF/yaw_estimator/EKFGSF_yaw.cpp}{PX4 的 EKF-GSF 航向估计器}在 initialiseEKFGSF 中全圆等距布点、等权初始化，以半间距作标准差。随后用创新及协方差加权，以正余弦求航向并计入分支间分散度。\link{https://docs.px4.io/v1.16/en/advanced_config/tuning_the_ecl_ekf}{文档}说明它使用 IMU 与水平速度。它的低维速度观测模型不具备相同输入。不能把参数仿照试验列成 PX4 复现。
+
+\textbf{同行评审与技术公开。}\link{https://www.mdpi.com/1424-8220/25/9/2645}{Zhong 等，Sensors 2025，第 3 节}用准均匀四元数候选与多局部线性化，按广义 Schweppe 似然选择运动对准结果，依赖卫星信息。\link{https://patents.google.com/patent/US20210325546A1/en}{US20210325546A1}也描述不同初航向候选、递推权重与选优或求均值。这里只作为技术公开，未作专利判断。
+
+\textbf{只有距离时的相关先例。}\link{https://doi.org/10.23919/ACC.2018.8431743}{Chakraborty 等，ACC 2018}以车辆间测距和共享里程计做相对位姿估计。正文先在全圆对相对方位布置 EKF，初始相对航向有额外信息，并讨论同样采样航向。两车相对方位与单标签绝对航向不能混称。
+
+\sub{单标签系统还剩下的区别}
+\link{https://arxiv.org/abs/2301.09033}{Li 等，SFUISE，RA-L 2023}以连续时间样条融合 UWB 与 IMU，联合处理坐标对齐。\link{https://github.com/i-ASL/Tightly_Coupled_UWB-IMU_Fusion/blob/374d272087030b581e8ff340ae1f9a358a6417e1/scripts/esekf.py}{i-ASL 的公开 Python ESEKF}给出另一类紧耦合实现。这两类都是系统对照，原版没有本次的四起点试验协议。多标签借空间基线获得静态航向的情形见 \link{https://www.dynsyslab.org/wp-content/papercite-data/pdf/goudar-iros20.pdf}{Goudar 等，IROS 2020}，本任务不具备这项信息。
+
+\link{https://isprs-annals.copernicus.org/articles/V-1-2020/317/2020/index.html}{ISPRS 2020 的 UWB 镜像歧义研究}已处理平面及近平面锚阵的错误侧解。当前做法使用多初值与后续距离验证，并不保证严格共面时可消歧。\link{https://doi.org/10.1137/S0895479801383877}{Moakher 2002}已给出旋转算术均值的正交投影。速度杆臂修正、协方差传播和均匀扇区方差也可由标准公式直接得到。
+
+\sub{创新性判断}
+候选贡献集中在把原始测距前缀、条件先验、少量全圆分支与延迟验证整合到同一个因果系统，并实测其适用范围。各部件有成熟来源，未见四路最优、概率正确或有限时间一致性的证明。要主张系统创新，需指出哪种真实失败由这一组合稳定消除，并排除通用四路方案同样有效的可能。
+\newpage
+\titleline{强基线与模块贡献}
+主表含 AAU 35、ISAS 6、LSY 34、STAR-loc 52、VIUNet 16 窗，共 57 条录制。每窗清空状态，按 20 Hz 在 $5$--$29.95$ 秒计算 $J$，要求水平误差 $\leq20$ cm 且航向误差 $\leq15\dd$。$T$ 为首次连续 41 点达标的末时刻，未在 20 秒内达到记 20 秒。各窗先算 RMSE，再按录制平均，最后数据集等权。末列是水平 RMSE 超过 1 米的原始窗数。
+
+\begin{center}\small
+\begin{tabular*}{.98\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+方法 & $J$（\%） & $T$（秒） & 航向（度） & 水平（米） & 超 1 米\\
+\midrule
+单路，零度宽先验 &51.44&13.17&28.36&0.140&0\\
+四路 GG，固定前端 &73.11&10.96&15.92&0.124&0\\
+四路 EE，匹配前端 &74.34&10.30&16.43&0.124&0\\
+十二路 GG &75.11&10.79&15.50&0.123&0\\
+\midrule
+简化四路 EE（CellEE26）&71.17&11.34&16.49&0.137&1\\
+加杆臂速度和相关项（DiagEE）&71.33&11.33&16.49&0.135&1\\
+再用联合协方差（PrefixEE）&74.03&10.30&16.84&2.585&1\\
+单种子、联合协方差（PrefixGG）&72.67&10.99&16.34&0.323&1\\
+\midrule
+GG，统一测距选路 &71.23&9.81&17.15&0.128&0\\
+加强 SFUISE，四起点 &51.21&13.37&37.03&2.057&8\\
+i-ASL 适配，四起点 &28.48&16.30&63.88&0.333&5\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\sub{能排除哪些解释}
+\textbf{比文献适配核强，有条件成立。}统一按前一发布状态预测新测距并选路后，GG 对加强 SFUISE 仍高 20.02 点，区间 $[15.47,24.67]$，51 胜 6 负。若仅为诊断排除其 8 个超米窗，原软输出优势由 21.90 降到 19.88 点。真值事后选择一条完整轨迹时，三组依次为 79.55\%、51.87\%、43.82\%，不能用作在线分数。SFUISE 加了先验，i-ASL 保留原零协方差等设置，计算、标定及调参程度仍有差异。
+
+\textbf{简化同预算对照更接近。}共同保留稳健前缀均值、方向网格、噪声、评分、传播和输出。简化方案以固定速度、位置标准差 $0.7$ m/s、$0.5$ m 起步。EE 下补入杆臂项只增 0.16 点，改用前缀协方差增 2.70 点，区间 $[1.25,4.28]$。这是指定顺序下的条件差，可能有交互。若改用简化 GG，约 $26\dd$ 与 $45\dd$ 的 $J$ 为 71.90\%、72.79\%，各有一个超米窗。
+
+\textbf{几何复核主要影响个例。}19 窗触发等待，完整 GG 比 PrefixGG 增 0.44 点，仅 2 条录制的 $J$ 提高。AAU 的 aa03 第 105 秒，水平 RMSE 从 39.14 米降到 0.179 米，$J$ 从零到 61.4\%，但航向 RMSE 仍为 $65.2\dd$。PrefixEE 同窗达 480.12 米。不能只报均值，也不能从一个窗口推断普遍防发散。
+\newpage
+
+\titleline{相位、交接与投稿判定}
+\begin{center}\includegraphics[width=.99\linewidth]{phase.png}\end{center}
+三个网格各自运行四路，使用相同原始观测，不按真值择优。三相位等权的 $J$ 为 GG 70.78\%、EE 70.32\%，差 $+0.46$ 点，区间 $[-1.16,2.12]$。以每窗三相位极差衡量敏感性，按录制及数据集平均为 17.17、21.05 点，差 $-3.88$ 点，区间 $[-6.56,-1.40]$。这是事后发现，三个离散相位不能代表所有方向。GG 仍有 12 窗极差超过 50 点。
+
+\sub{关心开机后的哪一段？}
+$0.65$--$4.95$ 秒未发布计失败，软输出 GG、单路和可切换的硬选路分别为 25.21\%、25.26\%、32.88\%。刚到 5 秒时 GG 为 49.75\%。硬选路的 $T$ 比软输出早 1.24 秒，但航向 RMSE 高 $0.59\dd$。$T$ 用到了真值，不能当作在线已知的可靠交接时刻。
+
+沿用已有剪枝策略，从 5 秒起等同一路权重连续 21 点达到 0.95，再永久选一路，$J=71.61\%$，模型传播量为全程四路的 53.74\%，约 88.90\% 作出选择。该权重不代表正确率。旧桌面串行记录中，单、四、十二路每 30 秒窗线程 CPU 中位数为 0.094、0.281、0.781 秒，排除最初粗解等成本。没有同硬件端到端时延结论。
+
+\sub{跨场景反例与当前版本}
+额外后段 18 窗、换标签 9 和 22 窗沿用同录制，GG 分别为 89.24\%、78.63\%、24.58\%。UTIL 的 310 窗中有 305 窗接近零度（$\leq15\dd$），原作者类 89.95\%，固定四路 76.59\%。两者队列、初值和噪声不同。该分布不支持无条件启用四路。
+
+另按当前统一版无提示结果重算，五组 161 窗 GG/EE 为 72.97/74.04\%，Myhal 46 窗为 70.18/69.85\%。Myhal 按 5 场聚类，原冻结版 5 个超米窗在运动自适应后降为零，匹配 EE 也为零。未引入带提示的重启分数。
+
+\sub{FUSION 2027 的取舍}
+\link{https://www.fusion2027.org/call-for-papers}{官方征稿}接受原创方法、系统和应用。当前建议保留实验平台，暂缓独立算法稿。最有价值的问题是：在真实未知航向、相同输入和算力下，何时可安全结束多路跟踪？先在新场地冻结原始量测多起点优化、独立滤波组和现有方法，报告误交、拒交、时延、失效及计算代价。若简化组同样可靠，则收束为实证结论。上述是研究判断，并非会议硬性要求。
+\end{document}
