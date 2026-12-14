@@ -1,0 +1,165 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}观测提升 · 线性化核验 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 5}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{旧方案能否直接搬到 TDoA？}
+\textbf{结论}\quad 记忆对应的是 TWR。平方单距离可成为常系数观测。对有符号距离差，可以写出精确的隐式约束，但它与保留噪声模型的显式线性观测有本质区别。这次不改生产算法。
+
+\sub{沿着旧项目核对}
+7 月 Task06 明确要求把 Oursland 的距离差换为 TWR。已知分段世界加速度，令
+\[
+ Q=\tfrac12 p\tr p,\quad S=p\tr v,\quad V=v\tr v,\qquad
+ \tfrac12 r_i^2=Q-a_i\tr p+\tfrac12\|a_i\|^2 .
+\]
+忽略杆臂时，增广 $(Q,S,V,p,v,1)$ 即可得到常行。7 月 29 日复核记录，12 条 Delft 实测 TWR 中，增广法有 11 条末五秒位置 RMSE 高于直接距离 EKF。该结果只评价这一实现。
+
+11 月 CLIF 进一步引入机体系相对向量 $z_i=R\tr(a_i-p)$，以及 $z_i,z_v,z_g$ 的 Gram 内积。已知杆臂 $\ell$ 时
+\[
+ \tfrac12 r_i^2=\tfrac12 z_i\tr z_i-\ell\tr z_i+\tfrac12\|\ell\|^2 .
+\]
+若 $z_i$ 也在提升变量中，右边依然是线性的。旧 42 维单协方差对照采用真实 IMU 配\emphc{合成 TWR}。3 m 位置初差下，提升法位置 RMSE 7.397 m，直接距离法 0.229 m。不据此评价实际 TDoA，也未重做旧实验。
+
+\sub{旧参考文献说明了什么}
+本地 eq\_ob.pdf 对应 \link{https://arxiv.org/pdf/2603.07143\#page=22}{Berkane 教程第 22 页}。其中普通测距走通用局部雅可比。二次输出的直接先例是 \link{https://arxiv.org/abs/2006.02688}{Theodosis 等}，需另行满足系统假设。\link{https://arxiv.org/abs/2512.06198}{单距离辅助惯导}还使用机体系向量观测。
+
+\sub{这次重查的对象}
+\link{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian}使用单标签，$q=p+R\ell$，异步原始包满足
+\[
+ y=d+\nu,\quad d=r_B-r_A,\qquad r_i=\|q-a_i\|.
+\]
+\textbf{关键区别}\quad $d^2$ 含 $-2r_A r_B$，不是两个平方距离之差。若在原状态里直接加入两距离，观测行虽为常数，$\dot r_i=(q-a_i)\tr\dot q/r_i$ 却无法沿旧二次链直接闭合。
+\sub{等变滤波能否直接接管单差？}
+\link{https://arxiv.org/pdf/2503.03973\#page=3}{纯测距 SLAM 的等变滤波}允许分别缩放各路距离。$(r_B+t,r_A+t)$ 与 $(r_B,r_A)$ 的距离差相同，但各路缩放后差值相差 $(\lambda_B-\lambda_A)t$。独立尺度作用因此不能直接下降为单差的作用。共同尺度可以，但失去了独立尺度自由度。
+
+固定两个锚点，单个差值也不能决定标签平移后的差值。取中垂面上离轴距离不同的两点，初始输出均为零，沿基线平移同样距离后，两输出一般不同。这排除了仅用当前标量输出表达任意标签平移的等变性，不排除使用额外观测。
+\newpage
+
+\titleline{显式线性输出的边界与可行的隐式提升}
+\sub{一个可证明的限制}
+假设存在固定有限维状态 $z$，对整个理想惯性模型族都可在恒定 IMU 输入下用常系数仿射方程传播，并以常系数行输出连续标量变换 $f(d)$。要求同一提升覆盖任意初态和所有时长，$f$ 在可行区间连续且非常数。把常数 1 并入状态后可写为
+\[
+ \dot z=Mz,\qquad f(d)=c\tr z .
+\]
+取锚点在 $x$ 轴上，间距 $b>0$。标签沿离轴距离 $h>0$ 的平行直线匀速运动，姿态固定，IMU 为恒定输入。令速度为单位速度，则
+\[
+ d(t)=\sqrt{(t-b/2)^2+h^2}-\sqrt{(t+b/2)^2+h^2}.
+\]
+该函数两端趋于 $\mp b$，覆盖 $(-b,b)$。所有起点都服从同一 $M$，由 Cayley--Hamilton，输出沿整条线满足同一常系数齐次微分方程，故为指数多项式。两端都有有限极限的指数多项式只能是常数，矛盾。离散恒步长双向序列同理，可移动初始采样相位。
+
+\emphc{仅排除上述直接推广。}平方 TWR 沿此线是多项式，不受该证明限制。此论证与\link{https://link.springer.com/article/10.1007/s00010-025-01190-5}{有限维平移不变空间}的经典结论相符，不排除时变、量测相关、隐式、多包或非线性群输出。
+
+\sub{精确约束可以构造，但需要选支}
+令 $D=r_B^2-r_A^2$，$S=r_B^2+r_A^2$。由 $D=2dr_A+d^2$ 得
+\[
+ \boxed{D^2-2d^2 S+d^4=0}
+ \quad\Longleftrightarrow\quad
+ (d^2-(r_B-r_A)^2)(d^2-(r_B+r_A)^2)=0 .
+\]
+已知 $d$，左端是 $q$ 的二次式。理想已知偏置、固定 IMU 输入序列下，$\zeta=(1,\mathrm{vec}(R),v,p)$ 可线性传播。若 $\zeta^+=M_k\zeta$，则 $\zeta\zeta\tr$ 按 $M_k(\cdot)M_k\tr$ 闭合，约束成为依赖量测的线性行。物理分支还需 $|d|\le b$ 和 $dD\ge0$。$d=0$ 时该平方约束在正确点梯度为零，此时应看原式 $D=0$。
+
+实测 92,985 包中，130 包超出基线长度，13,603 包的 $|y|$ 小于设定噪声标准差。即使零均值高斯，$y^2,y^4$ 也有偏，系数含噪。不能将该隐式行视为独立加性高斯量测。
+若 $\nu\sim N(0,\sigma^2)$，可用 $y^2-\sigma^2$ 与 $y^4-6\sigma^2 y^2+3\sigma^4$ 分别无偏估计 $d^2,d^4$。去偏只保证在真状态处方程的条件期望为零。它不消除行与残差的相关性，也没有恢复符号、物理流形与高斯似然。
+\newpage
+
+\titleline{把距离曲率和群作用分开}
+\sub{群指数下的标签位移恒等式}
+沿用匹配 GG 的左乘注入。对时标差 $\tau$，原预测标签 $q=p+\tau v+R\ell$。同一物理切向增量 $\xi$ 含旋转 $\phi$ 及世界分量 $\delta p,\delta v$。记 $s=R\ell$，
+\[
+ w=\delta p+\tau\delta v-[s]_\times\phi,\qquad
+ q^+-q=J_l(\phi)w .
+\]
+因为 $\exp([\phi]_\times)-I=J_l(\phi)[\phi]_\times$，上式对该回放的有限注入精确成立。令 $h(q)=r_B-r_A,\ g=\nabla h(q)$。一阶行既截断了距离函数，也用 $I$ 替代了 $J_l$。展开到二阶得到
+\[
+ h(q^+)-h(q)=g\tr w+
+ \underbrace{\tfrac12 g\tr[\phi]_\times w}_{\text{群作用}}
+ +\underbrace{\tfrac12 w\tr \nabla^2 h(q)w}_{\text{距离曲率}}+O(\|\xi\|^3).
+\]
+该式在远离锚点的局部使用。实验积分使用完整函数。
+
+\begin{center}\small
+\begin{tabular}{lll}\toprule
+代号 & 送入统计计算的观测 & 目的\\\midrule
+L & $h(q)+g\tr w$ & 正确一阶群校正\\
+D & $h(q+w)$ & 仅保留距离非线性\\
+G & $h(q)+g\tr J_l(\phi)w$ & 仅保留群作用\\
+F & $h(q+J_l(\phi)w)$ & 两者均保留\\
+A & $h(q+\delta p+\tau\delta v+(\exp([\phi]_\times)-I)s)$ & 世界加性解释\\
+\bottomrule\end{tabular}
+\end{center}
+\sub{积分范围与比较条件}
+对 $\xi\sim\mathcal N(0,P)$，只需对 $u=(\phi,w)=W\xi$ 的六维联合高斯积分。若 $WPW\tr=CC\tr$，$u=Cz$，则
+\[
+ \mathrm{Cov}(\xi,h)=PW\tr C^{-\mathsf T}\mathbb E[z h].
+\]
+D 只需三维。均值、方差和互协方差替换一阶预测矩，随后仍作一次线性增益更新。统一 15 维传播、先验、原包、NIS 25、Huber 2，保留各自门控后果。A 与 F 有同一切向协方差，有限物理先验不同。EA、EF 分别用 A、F 的矩配合 ESKF 的注入与重置。交叉组用于拆解机制，不当作最优滤波器。
+
+\emphc{限制}\quad 本轮绕开了指定观测函数的一阶导数近似，仍有高斯闭合、数值积分、传播线性化与重置误差，不能称为精确贝叶斯递推。
+\newpage
+
+\titleline{实测结果：距离一阶近似解释不了主要差异}
+主组为 8 条 UTIL trial6、4 条 Myhal，追加组为 8 条 UTIL trial2。每条取相同首窗、0.6 s 前缀，20 s 内首次连续 101 个 50 Hz 点满足航向误差 $\le15^\circ$ 且水平误差 $\le0.2$ m。全圆每 $30^\circ$ 一点，使用参考航向人为指定初差。自然启动使用传感器初态。
+
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+& 主组全圆 & 追加全圆 & 主组自然 & 追加自然\\
+& /144 & /96 & /12 & /8\\\midrule
+匹配 ESKF &87&57&12&8\\
+一阶群 L &81&48&8&5\\
+仅距离 D &81&--&8&--\\
+仅群作用 G &100&--&8&--\\
+完整 F &99&59&8&8\\
+仅前半秒 F &86&51&9&7\\
+加性表达 A &83&52&8&5\\
+加性 EA &89&57&12&8\\
+交叉 EF &79&43&11&8\\\bottomrule
+\end{tabular}
+\end{center}
+\includegraphics[width=\linewidth]{results.png}
+
+\small 图中 T、B、U 依次为 UTIL trial6、Myhal、UTIL trial2。D、G 在追加组未运行。主组 F 对 L 挽回 28 格、丢失 10 格；相对 ESKF 为 32 得、20 失。追加组 F 对 ESKF 仅 13 得、11 失，按录制 3 胜 4 负 1 平。Myhal 全圆 F 与 ESKF 均 30/48。每条的 12 个角仅为积分点。
+\newpage
+\titleline{单包似然核查与投稿判断}
+\sub{冻结一阶轨迹，直接比较单包后验}
+在主组每条记录的自然与 $180^\circ$ 两种初态上，各取首包及约 0.1、0.5、1、2、5、10 s 的首个更新包，固定 L 的先验。对 L、D、F 用相同 Sobol 点计算
+\[
+ m_j=\frac{\mathbb E[\phi_z \exp(-(y-h_j)^2/(2\sigma^2))]}
+ {\mathbb E[\exp(-(y-h_j)^2/(2\sigma^2))]} .
+\]
+这是先验切空间竖轴分量的条件均值，未做门控或 Huber。它既不等于欧拉航向变化，也不等于递推效果。两次独立扰动，每次首包 $2^{20}$ 点，其余 $2^{16}$ 点。下表为各包平均两次结果后取绝对值中位数。
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+ & $|m_D-m_L|$ & $|m_F-m_L|$ & D 残差尺度 & F 残差尺度 \\\midrule
+首包 24 例 & $0.2120^\circ$ & $0.2218^\circ$ & 0.1438 & 1.4302\\
+其余 144 例 & $0.00093^\circ$ & $0.09994^\circ$ & 0.00179 & 0.07670\\
+\bottomrule\end{tabular}
+\end{center}
+残差尺度为先验下 $\sqrt{\mathbb E[(h_j-h_L)^2]}/\sigma$。首包 F 校正差两次估算最大差 $0.032^\circ$ 以内。递推的 Gauss--Hermite 升阶检查覆盖主组 468 个 D/G/F 条件及追加 104 个 F 条件，成败均未改变。这不是积分误差上界。
+
+\sub{哪些解释经得住反例}
+主组 D 与 L 逐项成败相同。F 的大部分净变化在 G 中保留，但只在前半秒使用 F 得到 86/144。改成 A 后仅 83/144。换成 EF 还有一例 B22、$150^\circ$ 的水平峰值 28.46 m。观测统计、有限先验、注入和重置存在交互，尚未单独证明某一项的因果充分性。
+
+主组自然启动 F 恢复了 T13，却失去 T33。T42、T43、B21 继续失败。追加 U32 虽曾满足两秒条件，第 5--20 秒达标占比仅 5.46\%。所有自然起点初差均小于 $5^\circ$，不代表真实未知大航向启动。数据已在旧研究中使用，追加组也不算盲测。
+
+\sub{是否继续}
+\emphc{不建议以 TDoA 增广去线性化直接立题。}已有 \link{https://arxiv.org/abs/2010.14666}{EqF}、\link{https://arxiv.org/abs/2503.03973}{纯测距 SLAM}、\link{https://livrepository.liverpool.ac.uk/3015335/}{统计线性回归}等先例。仅保留有限群作用与观测统计的配合为待复核现象。优先找天然大初差和匹配物理先验的跨平台验证，再判断是否有独立贡献。详细文献及逐条数据见项目 output\_lift 目录。
+\end{document}
