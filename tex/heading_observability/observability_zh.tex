@@ -1,0 +1,120 @@
+% Run figures.py before compiling twice with XeLaTeX.
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+\usepackage[left=18mm,right=18mm,top=16mm,bottom=18mm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\definecolor{ink}{HTML}{15344A}
+\definecolor{sea}{HTML}{00796C}
+\definecolor{rust}{HTML}{B54727}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\small\color{ink}单标签 IMU / UWB 不变滤波\quad 可观测性与测距恢复\quad 2026 年 12 月 15 日}
+\fancyfoot[R]{\small\color{sea}\thepage\;/\;4}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\head}[1]{{\LARGE\bfseries\color{ink}#1\par}}
+\newcommand{\lead}[1]{{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{{\bfseries\color{rust}#1}}
+\begin{document}
+\head{01\quad 测距次数相同，位置约束能差多少}
+\lead{34 个窗口中，单链路时信息得分全部下降，33 窗水平误差增大}
+Oursland 与 Mehrabian（2024）式（33）至（35）从单次距离差构造观测。沿用项目的单标签不变滤波，保留天线杆臂 $\ell$ 和观测相对 IMU 的时差 $\delta$。在世界系物理扰动 $[\theta,v,p,b_g,b_a]$ 下，令 $q=p+\delta v+R\ell$，$u_i=(q-a_i)/\|q-a_i\|$。绝对距离取 $g=u_i$，距离差 $d_B-d_A$ 取 $g=u_B-u_A$。
+\[
+ h=g^\top\!\left[-(R\ell)^\wedge\quad\delta I\quad I\quad0\quad0\right].
+\]
+\textbf{由单次方向扩展到近期运动。} 以 $B_k$ 表示从当前物理扰动倒推上一时刻扰动的离散雅可比，$f^w$ 为扣除偏置的世界系比力。倒推包含 $\delta\theta_-=\delta\theta+\Delta t\,R_+J_r\,\delta b_g$，$\delta a=-[f^w]_\times\delta\theta_- - R_-\delta b_a$，再按 $\delta v_-=\delta v-\Delta t\,\delta a$、$\delta p_-=\delta p-\Delta t\,\delta v+\tfrac12\Delta t^2\delta a$ 传递。
+\[
+ G_k=e^{-\Delta t/(1\,\mathrm s)}B_k^\top G_{k-1}B_k+
+ \sum_{i\in\mathcal A_k}\frac{h_i^\top h_i}{\tilde\sigma_i^2},\qquad
+ C_k=(I+D G_kD)^{-1}.
+\]
+$\mathcal A_k$ 仅含通过门控的测距，方差按稳健损失放大。$D$ 各块尺度为 $(0.08,0.08,\pi/12)$ rad、$0.7$ m/s、$0.2$ m、$0.002$ rad/s、$0.2$ m/s$^2$。取 $s_p=1-\lambda_{\max}(C_{xy})$、$s_\psi=1-C_{33}$，两类偏置得分取 $1-\operatorname{tr}(C_{bb})/3$。分支得分按当前发布权重平均。这是局部线性近似，忽略历史重线性化和过程噪声，不能保证可观测或给出实际误差界。
+
+\includegraphics[width=\linewidth]{pairs.png}
+
+\textbf{等包数实验。} 从九类原始数据取 34 窗。在第 8 至 20 秒只保留之前最常见的单锚或单锚对，另一条件在每 250 ms 内等量随机抽取。每条线对应同窗，粗线为中位数。单链路下此段联合达标率均值从 62.14\% 降至 10.18\%。删测也改变了细时标和链路偏差，不能完全分离几何因素。
+
+\key{前瞻检验}\quad 在 INSANE 过渡 3 的 324 个可评分时点，预测未来 2 秒水平 RMSE 超过 1 m，得分 $1-s_p$ 的 AUC 为 0.935，包数为 0.901，滤波水平不确定度为 0.927。UTIL 航向超限的 $1-s_\psi$ 为 0.843，分支混合不确定度为 0.928。时点与录制相关，未证实普遍预警优势。
+\textbf{读图条件。} 部分标签共享一条录制，34 窗涉及 32 个录制或场次单元。原始量测为绝对距离或锚点对距离差。单链路仍会随运动改变方向，因此其局部得分可以大于零。\par
+\newpage
+\head{02\quad 抑制极端漂移能否增加可用时间}
+\lead{部分最坏误差下降，原始 548 窗的日常定位表现几乎没有变化}
+\textbf{固定比较条件。} 保留 0.60 秒前缀、原运动噪声调度、四条宽分支和可选提示窄分支。提示取自上一版的同一段历史，验证单次更新效果。$J$ 为 5 到 29.95 秒内航向误差不超过 $15^\circ$ 且水平误差不超过 20 cm 的时间比例。缺参考计失败，RMSE 仅用有效参考。
+
+\textbf{干预一，限制弱方向增益。} 在物理切空间设标准更新为 $(d,P_*)$。取 $\alpha=[1-2s_p]_+$，将姿态块换到机体系，$C_\mathrm{blk}$ 仅保留姿态、速度、位置及六维偏置对角子块。按上个发布时点设置 $W=I-\tfrac12\alpha C_\mathrm{blk}$。采用与实际增益匹配的协方差，再执行群注入和重置。
+\[
+ d'=Wd,\qquad P'=P_*+(I-W)(P^--P_*)(I-W)^\top.
+\]
+\textbf{干预二，弱方向速度正则。} 从第 2 秒起每整秒计算一次。$\alpha>0$ 时，取 $M=C_{pp}$，用 $0=Mv+\epsilon$ 施加软约束，$\operatorname{cov}(\epsilon)=(5s_\mathrm{IMU})^2I/\alpha$。运动模型给出 $s_\mathrm{IMU}\in[0.2,1]$。固定对照取 $M=I,\alpha=1$。两者都引入了速度趋近零的先验，持续高速时可能有偏。
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+自然数据 & 窗数 & 原版 $J$ & 衰减 $J$ & 方向速度 $J$ & 原版 / 方向速度水平 RMSE\\
+\midrule
+五组绝对测距 &161&77.11\%&77.11\%&77.11\%&12.41 / 12.41 cm\\
+UTIL &310&81.63\%&81.63\%&81.63\%&10.53 / 10.53 cm\\
+Myhal &46&70.52\%&70.55\%&70.52\%&12.96 / 12.96 cm\\
+STAR-loc 第二标签 &9&81.05\%&81.02\%&81.05\%&13.08 / 13.08 cm\\
+AAU 105 &22&24.58\%&26.00\%&24.61\%&19.26 / 19.26 cm\\
+\bottomrule
+\end{tabular}
+\end{center}
+\includegraphics[width=\linewidth]{sites.png}
+
+\key{跨场地边界}\quad INSANE 过渡 1、2 标定，3 号的 17 个完整交接窗互相重叠。方向速度将最坏 RMSE 从 17.66 降至 8.69 m，超过 1 m 仍为 16 窗，$J$ 从 3.20\% 到 3.65\%。室内 3 号前 60 秒标定，后段 24 窗 $J$ 维持 19.88\%，仅作诊断。QDrone 的 10 条室外录制仅评水平位置，参考覆盖至少 95\%。方向速度把最坏值从 124.69 降至 29.19 m，全向也达到 29.34 m。三者均有 20/74 窗超过 1 m，均值受极端值影响。未取得新场地完整独立标定盲测。
+\newpage
+\head{03\quad 关键差距出现在多方向测距恢复之后}
+\lead{恢复期航向达标率相差 28.25 个百分点，水平达标率仅差 1.09 个百分点}
+对 34 窗等包数实验中的单链路条件分段检查。前 8 秒保留原始流，8 至 20 秒人工删测，第 20 秒起原样恢复。两种校正共用同一先验、IMU 传播、天线和门控。ESKF 对照在等价物理切空间实施加性平移、右乘姿态和对应重置。
+
+\textbf{均值和重置分开检验。} 令 $M_X$ 把物理误差映射到右不变误差，$d$ 是物理增量，$\phi=R\,d_\theta$。对速度和位置列 $x$，群校正与物理校正分别给出
+\[
+ X_G^+=\exp\!\left((M_Xd)^\wedge\right)X,\qquad
+ x_G^+=x+J_l(\phi)d_x,\qquad x_E^+=x+d_x .
+\]
+二者更新后的协方差均为 $P^+=A P_* A^\top$。同一物理增量下，群重置 $A_G=J_l^{SE_2(3)}(M_Xd)M_X$（偏置块按恒等扩展），物理重置 $A_E=M_{X_E^+}\operatorname{blkdiag}(J_r(d_\theta),I_{12})$。交叉干预先将重置换算回物理坐标，再映到实际采用的均值端点。只替换一块是数值机制诊断。
+
+\includegraphics[width=\linewidth]{phase.png}
+
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+20 秒后改动 & 恢复期 $J$ & 航向达标 & 水平达标 & 相对原版胜 / 负 / 平\\
+\midrule
+不改动 &36.06\%&46.03\%&71.29\%&0 / 0 / 34\\
+仅物理均值 &33.34\%&43.12\%&70.72\%&1 / 6 / 27\\
+仅物理重置 &47.07\%&60.16\%&75.22\%&14 / 2 / 18\\
+两者替换 &47.59\%&61.26\%&74.57\%&15 / 1 / 18\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{在线切换。} 每个分支的 $s_p$ 先达到 0.5，随后连续 20 个发布点低于 0.5，才改用物理校正，维持到最近一次弱约束后 1 秒。无需预知恢复时间。恢复期 $J$ 达 51.54\%，18 胜、5 负、11 平。整个 5–30 秒内 $J$ 从 27.23\% 升至 33.34\%，全程 ESKF 则为 36.74\%。原版、在线切换和 ESKF 的窗口水平 RMSE 均值依次为 1.55、1.47、1.85 m。
+
+\key{研究判断}\quad 交叉结果指向协方差重置对后续航向恢复的影响，尚不能证明唯一原因。在线切换混用两种校正，在同批数据上提出和检验，未证明不变滤波独有优势。\newpage
+\head{04\quad 换一批录制，恢复收益还成立吗}
+\lead{单链路条件下有改善，双链路条件下回落，追加试验的区间都跨零}
+首批 34 窗含 32 个录制或场次单元。将同一录制中的两个标签先平均，再按单元等权重采样 20,000 次。在单链路解除后的 10 秒内，在线切换相对原版的差值为 $+16.03$ 个百分点，95\% 配对区间 $[+2.19,+30.30]$。相对全程 ESKF 为 $-9.29$ 个百分点，区间 $[-21.11,+1.25]$。本批数据用于提出方法，区间未校正探索过程。
+
+冻结 0.5 门限与 1 秒切换规则。排除上述录制或场次后，从 AAU、LSY、STAR-loc、VIUNet、UTIL 各取 3 个单元，Myhal 剩余 1 个场次。统一从第 8 秒开始删测，保留退化前出现频率最高的指定数量链路。四种干预均使用同一批 16 个单元。图右为逐单元配对自举的 95\% 区间。
+
+\includegraphics[width=\linewidth]{transfer.png}
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+恢复前条件 & 原版 $J$ & 切换 $J$ & ESKF $J$ & 原版 / 切换水平 RMSE & 胜 / 负 / 平\\
+\midrule
+3 秒断测 &79.91\%&81.00\%&77.75\%&0.141 / 0.141 m&5 / 2 / 9\\
+6 秒单链路 &50.69\%&67.38\%&67.88\%&0.711 / 0.525 m&7 / 6 / 3\\
+12 秒单链路 &37.50\%&47.53\%&41.09\%&0.621 / 1.115 m&6 / 4 / 6\\
+12 秒双链路 &65.34\%&60.84\%&71.12\%&0.183 / 0.175 m&4 / 3 / 9\\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{关键反例。} 表中 RMSE 为逐窗均值。12 秒单链路的 STAR-loc 椭圆序列，恢复后水平 RMSE 从 4.55 m 增至 11.00 m。QDrone 开阔地的垂直折线录制，第 60 秒起的 30 秒窗从 16.19 m 增至 31.32 m。航向改善可能同时伴随位置尾部风险加重。
+
+\textbf{自然数据复查。} 548 个原始窗口全部回放。仅看自然重启，原五组 $J$ 从 82.41\% 到 82.37\%，UTIL 和 Myhal 各自维持 83.95\% 和 80.62\%。INSANE 过渡组水平 RMSE 中位数从 6.44 m 到 5.94 m，$J$ 从 3.20\% 降至 3.08\%。QDrone 超过 1 m 的窗口仍有 20 个。在线切换与第 2 页速度正则是分别开展的实验。
+
+\key{投稿判断}\quad 建议继续检验恢复瞬间的群重置如何影响姿态与位置的互协方差。下一次测试应同时保留自然失测、连续转向和不同链路数量，比较同输入 ESKF、文献核和原版。在新场地取得独立标定、可靠时标和姿态真值前，暂不替换主方案。
+\end{document}
