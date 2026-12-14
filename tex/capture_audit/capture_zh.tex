@@ -1,0 +1,183 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}大初差捕获与坐标依赖 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 7}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{航向快速恢复中，哪些成分来自坐标选择？}
+\emphc{主要结论}\quad 在作者公开实现和布局四手动飞行上，大初差优势可以仅因坐标表达改变而反转。三条轨迹确实出现了快速转向，但不能据此认定滤波器已从传感器中辨识出真实航向。
+
+\sub{全程对照：同一物理初态、同一组测量}
+\link{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian，RO-MAN 2024} 第五节、图 4--5 对初始方向作等距扰动，保留布局四手动飞行。本次取本机 UTIL 对应的全部三条记录，按原主程序设定初差，然后把整个世界基绕竖直轴转半圈。所有输出转回原基，按完整事件序列计算包角航向 RMSE。以下是附加 $\pi$ 的结果，单位为度。
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+手动飞行&时长 (s)& InEKF 原基 & InEKF 半圈 & ESKF 原基 & ESKF 半圈\\\midrule
+M1&130.71&5.38&175.03&56.95&56.95\\
+M2&117.76&6.59&174.43&52.42&52.42\\
+M3&139.56&3.99&172.27&71.81&71.81\\\bottomrule
+\end{tabular}\end{center}
+\includegraphics[width=\linewidth]{ranking.png}
+
+\sub{排名变化有多普遍？}
+三条录制各测 16 个初差。原基下 InEKF 航向误差较小的有 46/48，半圈后仅 1/48，45 对从占优变为落后。统一物理先验和初始姿态后仍有 44 对同向反转。每组中换基后唯一的航向胜例均伴随公里级位置发散。角度与换基是配对控制，独立记录只有三条。
+
+\emphc{范围}\quad 本轮为回顾性复核。第 2 页核对原文口径，第 3 页定位实现差异，第 4--6 页检验机理，第 7 页讨论传感器信息与投稿条件。生产算法及作者备份未改。
+\newpage
+\titleline{复现了趋势，未精确复现摘要数值}
+\sub{原始口径与物理口径分开评价}
+原文摘要给出 $180\dd$ 初差下 InEKF 与 ESKF 的航向 RMS 为 0.08 与 1.34 rad。\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/main.py}{公开主程序}同时输出旋转向量 $z$ 分量及三分量 RMS。用原类逐事件直接跑三条原基 $\pi$ 初差，先按每条计算 RMS，再等权取均值（rad）。
+\begin{center}\small
+\begin{tabular}{lrrr}\toprule
+口径 & InEKF & ESKF & 差异说明\\\midrule
+原程序旋转向量 $z$ &0.0928&1.0522&对分量插值和相减\\
+原程序旋转向量三分量 &0.1046&1.0558&非相对旋转测地角\\
+包角航向 &0.0928&1.0541&本报告主指标\\\bottomrule
+\end{tabular}\end{center}
+原文未提供可逐行核对的汇总脚本。不能凭均值差异否定原文，也不把原文 94\% 当作已复现结果。主指标用 $\psi(R)=\operatorname{atan2}(R_{21},R_{11})$，参考航向连续展开再线性插值，误差取主值。位置沿用程序样条。按事件等权，起飞前也计入。
+
+\sub{原生初值与对照组}
+使用 Vicon 初值、零速零偏置、原生事件与拒包、TDoA 方差 $0.13\,\mathrm m^2$。原程序分别取
+\[
+ R_I=\exp((\log R_0+\alpha e_3)^\wedge),\qquad R_E=R_0R_z(\alpha),
+\]
+其中 $\log$ 表示旋转向量。原始对角群先验与物理先验不同。对照组两者均取 $R_z(\alpha)R_0$，世界左姿态标准差 $(.01,.01,1)$ rad，速度 $.01$ m/s、位置 $.1$ m，相互独立。将姿态协方差旋入 ESKF 体轴，或将物理速度、位置误差映射到群坐标。只统一共有九维，偏置维数、传播时序等保留各自实现。
+
+\sub{失败与数值核验}
+两组分别有 2 和 3 个配置位置 RMSE 超过 10 m，均计入。排除任一方法任一基超限的配对后，反转仍为 45/46 与 43/45。M2 原基 $135\dd$ 的异常用作者类确认，4.80 s 首次超过 10 m，全程约 1771 m，拒绝 49\,010 包。
+
+主批量回放用等式加速。六个预定全程对照的逐事件位置与旋转矩阵元素最大差 $1.23\times10^{-7}$，拒包数差为零。上述发散例单独复核，最大分量差约 0.081。半圈附近原对数公式病态，批量附列超出 $\pi+10^{-5}$ 的点单独改用稳定对数，并记录点数。上表原类两项与包角主指标不依赖该替换。
+\newpage
+\titleline{为什么能把问题定位到观测行？}
+\sub{原文、代码与实际注入}
+设 $q=p+R\ell$，$h=\|q-a_B\|-\|q-a_A\|$，$g=\nabla_qh$，$M_x=[-\sk x,0,I,0_6]$。按实际注入 $\exp(-(\!Kz\!)^\wedge)\hat X$、$z=y-h$，导数应为 $H_c=-g\tr M_q$。原文式 (38) 印作右乘正向伴随。\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/inekf.py\#L275-L308}{实现}在门控后使用逆伴随，得到
+\[
+ H_a=-g\tr R\tr M_p=-(Rg)\tr M_p .
+\]
+世界系和机体系分别转 $S,T$，有 $R'=SRT\tr$，$g'=Sg$，$p'=Sp$，$\ell'=T\ell$。先验按 $D=\operatorname{diag}(S,S,S,T,T)$ 同步变换。可得
+\[
+ H'_cD=H_c,\qquad H'_aD=-(RT\tr Sg)\tr M_p.
+\]
+因此原行依赖两套轴的相对选取。在绕竖直轴的重表达下，同转抵消；单转机体系等价于反转世界系。这个预测不需要真值航向。M1--M3、两个初差、两种行、四种坐标表达共 48 次全程回放验证，逐事件拉回后与各自预测的最大分量差小于 $1.5\times10^{-13}$。原行只转机体系 $90\dd$，六例航向 RMSE 中位数从 $4.40\dd$ 升至 $72.65\dd$，同转又回到 $4.40\dd$。
+
+\sub{交叉替换，逐项排除}
+沿用共同物理姿态初始化，分别交叉先验、观测行和门控。原门控在伴随变换前计算方差，随行门控使用更新的同一行。表列三条飞行的航向 RMSE 中位数（°）。
+\begin{center}\small
+\begin{tabular}{llrrrr}\toprule
+&&\multicolumn{2}{c}{无初差}&\multicolumn{2}{c}{$180\dd$ 初差}\\
+初始先验&行 / 门控 &原基&半圈&原基&半圈\\\midrule
+原群&原行 / 原门控&4.01&175.76&5.14&174.67\\
+原群&原行 / 随行&3.92&174.21&5.09&174.61\\
+原群&一致行 / 原门控&8.03&8.03&116.78&116.78\\
+原群&一致行 / 随行&7.78&7.78&116.82&116.82\\
+物理&原行 / 原门控&5.11&170.01&6.24&173.93\\
+物理&原行 / 随行&5.17&173.45&6.92&173.93\\
+物理&一致行 / 原门控&7.18&7.18&146.51&146.51\\
+物理&一致行 / 随行&7.33&7.33&145.08&145.08\\\bottomrule
+\end{tabular}\end{center}
+\emphc{结论}\quad 更换先验或门控未消除依赖。一致导数消除了换基差异，却没有恢复原基的大角度性能。这里不能将正确导数宣传为精度改进。
+\newpage
+\titleline{两包后为什么会出现定向航向漂移？}
+\sub{一个可证伪的有限角度结果}
+考虑水平航向与三维位置。只在本页忽略包间传播，假设两个标量观测对位置仿射，梯度 $g,h$，方差 $r$，初始残差 $z,w$。姿态只含航向且与加性位置独立，方差 $a,sI$。使用旋转失配的梯度 $Qg,Qh$，$Q=R_z(\beta)$，更新后保留原群协方差表达。两包都接收。令 $Jx=e_3\times x$。
+\[
+ \lambda=\frac{sz}{r+s\|g\|^2},\quad d=\lambda Qg,\quad
+ C=sI-\frac{s^2gg\tr}{r+s\|g\|^2},\quad l=\lambda h\tr Jg.
+\]
+第一包不转姿态，平移 $d$。由于群协方差没有随新位置重新表达，加性位置与航向的协方差变成 $aJd$，位置协方差变成 $QCQ\tr+a(Jd)(Jd)\tr$。第二包的航向增量因而为
+\[
+ \Delta\psi(\beta)=\frac{a l(w-\lambda h\tr Qg)}{r+h\tr Ch+a l^2}.
+\]
+把同一物理先验分别表达在初始绝对航向为 $\pm\beta$ 的轴下。定义响应奇部为两侧连续航向增量之差的一半。利用 $Q_\beta-Q_{-\beta}=2J\sin\beta$，得到
+\[
+ \boxed{\quad O(\beta)=-\frac{a l^2}{r+h\tr Ch+a l^2}\sin\beta .\quad}
+\]
+这对有限 $\beta$ 成立，不要求随机残差均值为零。对 $0<\beta<\pi$，非退化时奇部为负。第二包原始残差恰好抵消。若首包残差为零、两梯度的水平投影平行或消除该平移相关项，效应消失。它只约束两侧之差，不保证每侧都向零移动。
+
+\sub{真实首两包怎样检验？}
+独立物理先验，41 条 UTIL TDoA2 各取最前两包，$\beta=30,60,90,120,150\dd$，初态无附加物理初差。500 组随机仿射方程逐步更新与公式最大差 $1.27\times10^{-13}$ rad。固定初始天线位置、保留真实非线性距离的简化实验中，205 对的方向均符合。恢复 IMU 传播和三维原类方程后，185/205 对符合，角度绝对偏差中位数 $0.00121\dd$，最大 $0.521\dd$。其余 38 条飞行单列为 170/190。
+
+\emphc{边界}\quad 物理先验下首两包奇部中位数仅 $-0.0070\dd$。作者原群先验违反独立性，且仅 195 对的两侧均接收首两包。不能用此式直接解释原实验转过半圈。
+\newpage
+\titleline{沿真实滤波轨迹追踪航向增量的来源}
+\sub{精确递推与干预}
+令 $E_\theta$ 抽取姿态，$c=e_3\tr E_\theta PM_p\tr$ 是世界竖轴旋转与加性位置的交叉协方差行。设 $u=Rg$，$V=M_pPM_p\tr$，$s_z=u\tr Vu+r$。原行的负左注入使实际旋转向量竖轴分量为 $\delta_z=cu z/s_z$。记更新后群协方差为 $P^+$，$\Delta p=p^+-p$。应用秩一协方差更新并用 $M_{p^+}=M_p-\sk{\Delta p} E_\theta$ 展开，得到
+\[
+ \boxed{c^+=c\left(I-\frac{uu\tr V}{s_z}\right)
+       +e_3\tr P^+_{\theta\theta}\sk{\Delta p}.}
+\]
+因此可沿实际路径把 $c$ 分为初值、历次右端平移项及每次预测前后净变化。三部分乘同一已实现的增益因子并累计。另列 IMU 名义转动和从旋转向量到 Euler 航向的剩余量。旧预测被重复使用时，只计最终保留的校正。全组交叉行重建误差小于 $2.8\times10^{-10}$。
+
+\sub{原基、原群先验、附加 $\pi$，前 0.5 s}
+下表为连续展开的累计角度（°）。前三项是量测注入中的来源分解。三条记录此时 IMU 名义与剩余量各自绝对值均小于 $0.01\dd$。
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+&初值项&平移项&预测项&实际总变化&隔离平移项后\\\midrule
+M1&18.32&152.92&$-2.47$&168.77&32.51\\
+M2&42.08&155.93&$-1.22$&196.79&34.42\\
+M3&$-561.09$&754.27&$-2.09$&191.09&50.29\\\bottomrule
+\end{tabular}\end{center}
+M3 表明分项可以强烈抵消，不能据此报告百分比贡献。最后一列为单独重跑。更新后作 $P^+\mapsto DP^+D\tr$，$D$ 仅在单位阵的位置对姿态块加 $\sk{\Delta p}$，从而抵消上式末项。此举改变后续整条路径；5 s 后三例估计位置范数达 10--18 m，仅供归因。
+
+\sub{跨记录的方向检验}
+沿用第 4 页 205 对，观察 5 s。原群先验和独立物理先验下，奇部为负分别有 182 和 190 对。每条先取五角中位数，两种先验各有 40/41 条为负。一致行对照的最大绝对奇部小于 $4\times10^{-10}$ 度。隔离平移项后物理先验的奇部中位数从 $-64.40\dd$ 变为 $-5.49\dd$，但绝对值中位数从 $64.87\dd$ 增至 $98.61\dd$，正负抵消不等于性能改善。
+\newpage
+\titleline{为什么有时先放大残差，随后却能恢复？}
+\sub{先分离位置反馈和姿态反馈}
+固定姿态，水平位置误差记为 $e$。真实标量梯度 $g_i$，用于更新的梯度 $u_i=Qg_i$，$Q$ 为二维旋转 $\beta$。考察无过程噪声、正定位置先验、无拒包的线性齐次误差递推。为分析收缩率，设每周期有限个梯度重复，$G=\sum_i g_i g_i\tr/r_i\succ0$。令 $V_i$ 为本包更新后的协方差。信息形式给出
+\[
+ V_i^{-1}=V_{i-1}^{-1}+u_i u_i\tr/r_i,\qquad
+ e_i=(I-V_i u_i g_i\tr/r_i)e_{i-1}.
+\]
+第 $n$ 个周期内 $V_i=(QGQ\tr)^{-1}/n+O(n^{-2})$。连乘一周期并用 $(QGQ\tr)^{-1}QG=Q$，得
+\[
+ F_n=I-Q/n+O(n^{-2}),\qquad
+ F_n\tr F_n=(1-2\cos\beta/n)I+O(n^{-2}).
+\]
+取对数求和，尾段未被消为零的误差满足 $\|e_n\|=\Theta(n^{-\cos\beta})$。因此小于直角时收缩，大于直角时放大，直角是临界情形。该结论允许任意满秩周期几何，但要求固定旋转失配。
+
+\includegraphics[width=\linewidth]{diagnostics.png}
+
+左图检验第 4 页，横纵坐标均为绝对值。右图用 41 条记录前 0.5 s 的实际链路顺序，在各自初始天线位置求水平梯度并累乘，不重复数据。$60\dd$ 下 41 条最大奇异值都小于 1，$120\dd$ 下最小奇异值都大于 1。$90\dd$ 下均有放大和收缩方向。另以各自首八个梯度循环 1000 与 2000 次做数学单元检查，双倍周期的对数斜率与 $-\cos\beta$ 最大差 0.0021。循环检验不算新飞行。
+
+\emphc{完整滤波器中的限制}\quad 位置更新可以放大残差，同时改变姿态与位置的相关，进一步使航向变化，改变后续反馈方向。固定角模型解释了其中一段。运动、三维杆臂、时变增益、拒包和偏置反馈都可能改变结果。不能据此声称真实 InEKF 在 $90\dd$ 有普适捕获边界。
+\newpage
+\titleline{观测能区分两个相反航向吗？}
+\sub{同一 IMU 输入下的成对假设}
+将 Vicon 轨迹视为给定路径。绕初始点 $c$ 同时旋转位置、速度和姿态半圈，即 $p'=c+S(p-c)$，$v'=Sv$，$R'=SR$，$S=R_z(\pi)$。重力不变，理想机体系 IMU 输入相同，锚点固定。此处改变真实路径，与第 1 页的被动换基不同。以两条轨迹等先验、无额外航向提示为条件，对独立同方差高斯测距，最优简单二元判决正确率为
+\[
+ D^2=\sum_i\frac{(h_i(q'_i)-h_i(q_i))^2}{0.13},\qquad
+ P_{\rm correct}=\Phi(D/2).
+\]
+这是把观测投影到两均值连线后取中点阈值的结果。$c=p_0$ 固定初始 IMU 位置，保留杆臂差异。$c=q_0$ 固定初始天线位置，允许 IMU 位置微调，静止时两路径给出相同距离差。前 0.5 s 按量测实际释放时刻截取。
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+&包数&最大位移 (mm)&固定 IMU&固定天线&实测残差 RMS (m)\\\midrule
+M1&210&0.99&65.72\%&50.03\%&0.674\\
+M2&184&0.00&64.15\%&50.00\%&0.692\\
+M3&191&1.41&64.97\%&50.58\%&0.184\\\bottomrule
+\end{tabular}\end{center}
+每条首包早于首个真值，以首姿态位置延拓。三条在固定 IMU 时实测对数似然比均支持真实侧，但 M1、M2 残差明显大于模型标准差 0.361 m。该表是指定噪声和二选一任务的模型值，不能当成现场准确率上限，也没有证明真实观测完全没有航向信息。
+
+\sub{能否支撑 FUSION？}
+\link{https://arxiv.org/abs/1410.1465}{局部稳定性}、\link{https://arxiv.org/abs/1903.05384}{对称性与一致性}、\link{https://arxiv.org/abs/2107.14326}{UWB/IMU 可观测性}均有成熟工作。\link{https://arxiv.org/pdf/2507.04568v2\#page=8}{Ge 等 Remark 4.10} 讨论显式重置混入信息的风险。作者代码没有该重置，本报告分析的是错配梯度与位置改变后沿用群协方差的组合。可检验的候选贡献为两包奇部、实际路径分解及坐标表达对排名的预测，不主张首创。
+
+\emphc{判断}\quad 足以撰写可复现的技术研究，尚缺跨实现证据。41 条初始真航向范围仅 $-4.93\dd$ 至 $7.46\dd$。优先在独立实现及天然多初始朝向数据检验方向预测，并报告零效应。若只有该公开实现出现偏移，应收束为复现与技术纠错，避免泛化为 InEKF 的共同失效。
+\end{document}

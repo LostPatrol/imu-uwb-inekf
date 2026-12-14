@@ -1,0 +1,5 @@
+policy,subset,n,wins_0,wins_180,lost,gained
+native,all,48,46,1,45,0
+native,bounded,46,45,0,45,0
+common,all,48,45,1,44,0
+common,bounded,45,43,0,43,0
