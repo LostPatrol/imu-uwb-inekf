@@ -1,0 +1,112 @@
+% Run plot_unified.py first. Compile twice using XeLaTeX.
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+\usepackage[left=18mm,right=18mm,top=15mm,bottom=18mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\definecolor{ink}{HTML}{14314A}
+\definecolor{sea}{HTML}{00786B}
+\definecolor{clay}{HTML}{B04929}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\small\color{ink}单标签 IMU / UWB 不变滤波\quad 航向可信度与运动自适应\quad 2026 年 12 月 14 日}
+\fancyfoot[R]{\small\color{sea}\thepage\;/\;3}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+\renewcommand{\arraystretch}{1.13}
+\newcommand{\head}[1]{{\LARGE\bfseries\color{ink}#1\par}}
+\newcommand{\lead}[1]{{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{{\bfseries\color{clay}#1}}
+\newcommand{\sat}{\operatorname{sat}}
+\begin{document}
+\head{01\quad 同一套规则能兼顾平稳飞行和手持运动吗}
+\lead{原五组重启的联合达标率为 82.4\%，Myhal 为 80.6\%}
+以 Oursland 和 Mehrabian（2024）的单状态 IMU / UWB 不变滤波为参照。对第 $j$ 路，前缀估计天线位置为 $\hat p_u$，杆臂为 $\ell$，则 $p_j=\hat p_u-R_j\ell$。预测距离 $d_i=\|p+R\ell-a_i\|$，绝对测距使用 $d_i$，有符号时差使用 $d_B-d_A$。本轮保留已有的不变传播和测距修正，改动集中在\textbf{初始倾角方差、传播噪声和各航向分支的发布权重}。各组沿用原有传感器标定和测距噪声。
+
+\includegraphics[width=\linewidth]{comparison.png}
+
+\textbf{比较口径}\quad 每窗 30 秒，在 5 至 29.95 秒的 500 个时刻，水平误差不超过 20 cm 且航向误差不超过 $15^\circ$ 的比例为 $J$。每 50 ms 取最近一次发布。$T$ 是连续 41 点达标的首次末时刻，未在 20 秒内确认计 20 秒。两者均为事后评分。左图三组分别有 87、231、27 个自然重启。先按录制均值，再按数据集等权，Myhal 同场人员分别平均后五场等权。区间以录制或场次分层配对重采样 20\,000 次，未扣除开发选型影响。
+
+\lead{原五组同提示对照\quad 52 条录制，87 个重启}
+{\small\centering
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr}
+\toprule
+方法 & $J$（\%） & $T$（秒） & 水平 RMSE（米）\\
+\midrule
+i-ASL 文献适配 & 58.4 & 11.18 & 0.468\\
+加强 SFUISE 文献适配 & 34.7 & 15.09 & 7.435\\
+以提示为中心等距四路 & 75.7 & 11.14 & 0.128\\
+以提示为中心四路加窄路 & 81.5 & 7.41 & 0.125\\
+上一版固定噪声、初始等质量五路 & 81.2 & 7.24 & 0.124\\
+\textbf{本轮统一方案，固定同一提示} & \textbf{82.4} & \textbf{7.12} & \textbf{0.123}\\
+\bottomrule
+\end{tabular*}\par}
+两种文献适配复用上一轮相同输入的结果。SFUISE 的跨平台异常仍在，不能据此推断其原生性能。上表锁定旧提示，图中重新生成历史航向。相对同提示四路提高 6.68 个百分点，加入窄路的同预算对照把差距缩小到 0.95 个百分点。
+
+\textbf{分开看两项改动}\quad 在仅改运动模型的基础上加入航向可信度判别，原五组的 $J$ 再提高 0.97 个百分点，UTIL 再提高 2.71 个百分点，Myhal 变化为 $-0.03$ 个百分点。Myhal 五场重启均超过上一版，主要收益来自惯导建模。
+
+\key{贡献边界}\quad 同分配、同运动模型、同输入的 ESKF 更新对照在原五组为 82.6\%，Myhal 为 79.9\%。未证实不变更新独有优势。已在这些数据上比较多个候选，结果属于开发证据。
+\newpage
+\head{02\quad 动态运动为什么会使四路一起发散}
+\lead{转动和线加速度既影响惯导传播，也影响启动时的重力对齐}
+上一版在传播时固定 IMU 白噪声标准差倍数为 0.2，初始水平倾角标准差为 0.08 rad。若多条航向分支共用过于确信的错误倾角，保留全圆航向也可能同时失败。令 $\bar f_k$ 为最近 0.1 秒按重力归一的比力均值，$\bar\omega_k$ 为角速度均值（rad/s）。从 $m_0=0$ 开始，令 $\sat$ 表示截到 $[0,1]$，使用
+\[
+ r_k^2=(\|\bar f_k\|-1)^2+(0.1\,\|\bar\omega_k\|)^2,\quad
+ m_k=\beta m_{k-1}+(1-\beta)r_k^2,\quad \beta=e^{-\Delta t/0.5},
+\]
+\[
+ u_k=\sat\!\left(\frac{\sqrt{m_k}-0.10}{0.15}\right),\quad s_k=0.2+0.8u_k,\quad
+ P^-_k=F_k P^+_{k-1} F_k^\top+s_k^2 W_k Q_{\rm imu}W_k^\top+Q_{b,k}.
+\]
+$W_k$ 含离散时间因子，偏置噪声 $Q_{b,k}$ 保持原值。前 0.6 秒取 $u_*=\max u_k$。原始对齐为 $R_a$，将前缀比力用陀螺转至末时刻再平均对齐得到 $R_b$。初始化改为
+\[
+ R_0=R_a\exp\{u_*\log(R_a^\top R_b)\},\qquad
+ P_{\rm tilt,0}=\big[0.08^2+(0.25u_*)^2\big]I_2 .
+\]
+这是运动强度驱动的经验方差模型。原五组、UTIL、Myhal 的平均 $s_k$ 为 0.205、0.201、0.827。运动阈值同时乘 0.8 或 1.2，Myhal 无提示四路的最坏水平 RMSE 均低于 0.17 米。
+
+\centerline{\includegraphics[width=.94\linewidth]{motion.png}}
+
+{\small 左图启动时平稳，运动发生后才需要提高噪声。两条新曲线重合。右图在运动中启动，仅调传播和对齐时水平 RMSE 为 32.43 米，放宽倾角先验后为 0.128 米。纵轴为瞬时水平误差的对数刻度，虚线为 20 cm。两个案例均来自开发集。}
+
+\lead{Myhal 全部 46 窗\quad 无提示四路与名义零度五路分开计}
+{\small\centering
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr}
+\toprule
+运动处理 & 无提示 $J$ & 无提示最坏 RMSE / 超 1 米窗数 & 名义零度 $J$\\
+\midrule
+上一版 & 64.2\% & 993.68 米 / 5 & 72.7\%\\
+全程高噪声与前缀转正 & 67.7\% & 32.43 米 / 1 & 77.6\%\\
+动态噪声与自适应对齐 & 68.9\% & 32.43 米 / 1 & 78.0\%\\
+再加初始倾角方差调整 & \textbf{70.2\%} & \textbf{0.168 米 / 0} & \textbf{78.2\%}\\
+\bottomrule
+\end{tabular*}\par}
+名义零度沿用旧表的零偏转定义，最坏水平 RMSE 从 749.59 米降到 0.168 米。原五组 161 窗无提示 $J$ 从 72.90\% 变为 72.97\%。Myhal 光学真值缺失时，$J$ 计失败，RMSE 只取有效时刻。
+\newpage
+\head{03\quad 历史航向何时应当让位给当前观测}
+\lead{只有当前两对全圆分支都支持反证，才撤销原有的正向偏好}
+四条宽分支相隔 $90^\circ$，按交错索引分为两对。各对用 $\exp(-L_j)$ 加权求航向圆均值 $\phi_1,\phi_2$。$L_j$ 为逐历元累加的稳健预测损失。
+\[
+ L_j=\sum_i\left[\tfrac12\log S_{ji}+\rho_{\rm Huber}\!\left(e_{ji}/\sqrt{S_{ji}}\right)\right],
+ \quad h=\tfrac12 |\operatorname{wrap}(\phi_1-\phi_2)|.
+\]
+重启前一秒内 $h$ 的均方根记为 $s$。将重启前 50 ms 的历史四路姿态用新前缀陀螺推至 0.6 秒，建立标准差 $3^\circ$ 的窄分支 $n$。取 $\tau=15^\circ$，给它的初始支持分为
+\[
+ A=\operatorname{clip}_{[-4,4]}\left(4\log\frac{\tau}{\max(3^\circ,s)}\right).
+\]
+没有历史分歧信息的外部提示取 $A=0$，无提示只运行四路。当前两对与窄路的最小角距为 $d$。一致性 $c$、反证强度 $v$ 和窄路权重 $w_n$ 逐时刻计算：
+\[
+ c=\sat(2-h/\tau),\quad v=c\,\sat(2d/\tau-1),\quad
+ b=c\min(A,0)+(1-v)\max(A,0),
+\]
+\[
+ w_n=\operatorname{sigmoid}\left[b-L_n-\log\!\left(\tfrac14\sum_{j=1}^4 e^{-L_j}\right)\right].
+\]
+剩余权重在四条宽分支中按损失分配。仅在发布时混合位置并将旋转投影回 $SO(3)$，各支路独立递推。$w_n$ 描述相对支持程度，未经概率校准。分支共享观测，不能当作独立证据。
+
+\centerline{\includegraphics[width=.95\linewidth]{reliability.png}}
+
+{\small 左图使用 0.60 秒同刻参考，原五组有 53 窗可核，UTIL 231 窗，Myhal 27 窗。右图使用全部 87、231、27 个重启，人工偏角仅改变提示，历史支持分保持原值。各档复用同一批轨迹。}
+
+\textbf{直接辨识检验}\quad 以 $w_n<0.5$ 作为诊断，10 秒时三组分别识别出 7/10、7/15、5/5 个偏差超过 $15^\circ$ 的提示，同时误判 6/43、17/216、7/22 个好提示。Myhal 若沿用 0.65 秒首个真值，只标出 2 个坏提示。原五组其余 34 窗缺少同刻缓存，按旧口径全组 17 个坏提示的 $J$ 由仅运动自适应的 59.2\% 升至 67.8\%，无提示四路为 70.4\%。按窗等权只提高 3.0 个百分点，分组等权的增益受 LSY 单窗影响较大。
+
+\key{仍需解决}\quad UTIL 单窄路在自然重启达 86.7\%，统一方案为 83.95\%。对 $\pm30^\circ$ 错误提示仍会过信历史。Myhal 重启收益主要来自运动建模。所有交接均单次回放，未验证递归交接、主动交付误交率或新场地盲测。
+\end{document}
