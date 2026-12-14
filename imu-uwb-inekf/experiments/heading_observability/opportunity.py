@@ -70,7 +70,7 @@ def curvature(direction,radius,V):
 
 
 @njit(cache=True)
-def condition(X,P,bias,obs,anchors,arm,t,var,G,C,weak,method,kind,counts):
+def correction(X,P,obs,anchors,arm,t,var,G,C,weak,method,counts):
     """Same fixed epoch linearization and robust likelihood as absolute.epoch.
 
     The contraction applies to the entire batch once. The covariance adds back
@@ -138,16 +138,23 @@ def condition(X,P,bias,obs,anchors,arm,t,var,G,C,weak,method,kind,counts):
         s = row@c+noise
         d += c*((e-row@d)/s)
         post -= np.outer(c,c)/s
-        row[:3] = g@world
-        G += np.outer(row,row)/noise
+        if G.size:
+            row[:3] = g@world
+            G += np.outer(row,row)/noise
         used += 1
-    if not used:
-        return X,P,bias,loss,used
-    if method & GUARD and weak>.5:
+    if used and method & GUARD and weak>.5:
         W = guard_matrix(R,C,weak)
         d = W@d
         L = np.eye(15)-W
         post += L@(prior-post)@L.T
+    return d,post,loss,used
+
+
+@njit(cache=True)
+def condition(X,P,bias,obs,anchors,arm,t,var,G,C,weak,method,kind,counts):
+    d,post,loss,used = correction(X,P,obs,anchors,arm,t,var,G,C,weak,method,counts)
+    if not used:
+        return X,P,bias,loss,used
     # Crossed controls intervene in only one block. They are not proposed filters.
     mean = 0 if (method & MEAN_ONLY) and obs[0,0]>=20. else kind
     reset = 0 if (method & RESET_ONLY) and obs[0,0]>=20. else kind
@@ -245,7 +252,7 @@ def monitor(t,u,z,anchors,arm,X,P,bias,var,scales,method,kind,tau):
     return out[:count].copy()
 
 
-def branch(sensors,state,sd,scale,angle,width,method,kind=1,tau=TAU):
+def branch(sensors,state,sd,scale,angle,width,method,kind=1,tau=TAU,runner=monitor):
     """Use the frozen antenna prior from motion_filter.one with an instrumented trace."""
     t,imu,_,_,arm = sensors
     (tilt,_,bias),(pv,cov),wait = state
@@ -265,11 +272,11 @@ def branch(sensors,state,sd,scale,angle,width,method,kind=1,tau=TAU):
     T[:3,:3],T[3:6,:3] = R.T,m.k.skew(speed)
     T[3:6,9:12],T[6:9,:3] = -R@m.k.skew(arm),m.k.skew(R@arm)
     A = m.k.mapping(X)@T
-    path = monitor(*sensors,X,A@prior@A.T,bias,sd**2,scale,method,kind,tau)
+    path = runner(*sensors,X,A@prior@A.T,bias,sd**2,scale,method,kind,tau)
     return path[path[:,0]>=DECISION-1e-8] if wait else path
 
 
-def estimate(sensors,state,sd,cue=None,spread=None,method=BASE,kind=1,tau=TAU):
+def estimate(sensors,state,sd,cue=None,spread=None,method=BASE,kind=1,tau=TAU,runner=monitor):
     """Publish with the inherited four-wide plus optional narrow mixture."""
     state,scale,_ = prepare(sensors,state)
     angles = list(FOUR)
@@ -278,7 +285,7 @@ def estimate(sensors,state,sd,cue=None,spread=None,method=BASE,kind=1,tau=TAU):
         R = state[0][0]
         angles.insert(0,cue-np.degrees(np.arctan2(R[1,0],R[0,0])))
         widths.insert(0,NARROW)
-    bank = np.stack([branch(sensors,state,sd,scale,a,w,method,kind,tau)
+    bank = np.stack([branch(sensors,state,sd,scale,a,w,method,kind,tau,runner)
                      for a,w in zip(angles,widths,strict=True)])
     path = combine(bank,'soft') if cue is None else resolve(bank,spread)[0]
     return path,bank

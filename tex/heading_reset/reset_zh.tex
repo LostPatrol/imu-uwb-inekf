@@ -1,0 +1,145 @@
+% Run figures_reset.py before compiling twice with XeLaTeX.
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+\usepackage[left=18mm,right=18mm,top=16mm,bottom=18mm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\definecolor{ink}{HTML}{15344A}
+\definecolor{sea}{HTML}{00796C}
+\definecolor{rust}{HTML}{B54727}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\small\color{ink}单标签 IMU / UWB 不变滤波\quad 测距恢复与协方差重置\quad 2026 年 12 月 15 日}
+\fancyfoot[R]{\small\color{sea}\thepage\;/\;4}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\head}[1]{{\LARGE\bfseries\color{ink}#1\par}}
+\newcommand{\lead}[1]{{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{{\bfseries\color{rust}#1}}
+\linespread{1.40}
+\begin{document}
+\head{测距约束改变后，位置校正如何影响航向？}
+\lead{01 \quad 保持同一观测更新，逐块干预协方差重置}
+
+Oursland 与 Mehrabian（2024）式（33）至（35）使用距离差。项目同时支持绝对测距，并补入时差 $\delta$。记天线位置 $q=p+\delta v+R\ell$，距离 $r_i=\|q-a_i\|$。取 $h=r_B-r_A$ 或 $r_i$，令 $g=\nabla_q h$。在机体系姿态、世界系速度和位置的物理扰动下，
+\[
+ H=\begin{bmatrix}-g^\top R[\ell]_\times & \delta g^\top & g^\top & 0 & 0\end{bmatrix}.
+\]
+同一鲁棒测距更新给出物理增量 $d=(d_\theta,d_v,d_p,d_{b_g},d_{b_a})$ 和条件协方差 $V$。
+令 $\phi=R d_\theta$，$M_Xd=(\phi,d_v+[v]_\times\phi,d_p+[p]_\times\phi,d_{b_g},d_{b_a})$。
+项目群校正 GG 采用 $\mathrm{SE}_2(3)$ 左乘，偏置加法。EE 为相同输入、传播和分支下的 ESKF。对 $x\in\{v,p\}$，两者的旋转均为 $R\exp([d_\theta]_\times)$，平移和局部重置微分分别为
+\[
+ \begin{aligned}
+ x_G&=x+J_l(\phi)d_x,&D_G&=M_Y^{-1}J_l^{\mathrm{SE}_2(3)}(M_Xd)M_X,\\
+ x_E&=x+d_x,& D_E&=\operatorname{diag}(J_r(d_\theta),I_{12}) .
+ \end{aligned}
+\]
+$Y$ 为群更新落点，群雅可比在偏置块补单位阵。GG 的具体重置、测距处理及多分支均为项目对照。$d_\theta=0$ 时，两种落点相同，但 $D_G$ 仍有
+$\partial x_G/\partial d_\theta=-[d_x]_\times R/2$。
+32 组矩阵指数中心差分最大误差 $2.41\times10^{-9}$。
+
+\textbf{受控算例。} 取各向同性角度标准差 0.2 rad、位置标准差 0.1 m，各块独立。仅沿 $x$ 校正位置 2 m。随后 $y$ 向测距残差 0.20 m，噪声标准差 0.15 m。GG 的 $y$ 向方差从 $0.01$ 增至 $0.05$ m$^2$，世界竖轴上的转角修正变为
+\[
+ \delta\theta_z=\frac{0.04}{0.05+0.15^2}\times0.20\ {\rm rad}\simeq6.32^\circ .
+\]
+去掉位置与姿态耦合块后此项约为零。真实轨迹还会受到既有互协方差、杆臂及分支权重的影响。
+
+\lead{首批 34 窗 \quad 恢复时只去位置块，达标率增加 8.12 个百分点}
+\includegraphics[width=\linewidth]{blocks.png}
+
+\small
+9 个来源、32 个录制或场次。8–20 秒仅留前段最频繁的一条测距链路，20–30 秒评分。中间五行均在第 20 秒前保持 GG，随后只改重置。GE 保留群落点，改用 $D_E$。后续增益、轨迹及分支权重均可变化。此处用于定位耦合路径，已知恢复时刻仅用于干预。Myhal 有一窗缺 2 个参考点，缺失时刻计为未达标，误差与覆盖率只用有效点。
+\normalsize
+\newpage
+\head{连续校正能否改善恢复期的联合估计？}
+\lead{02 \quad 将群落点与物理条件中心的偏移计入二阶矩}
+
+沿用群落点 $Y$。若条件误差在物理增量 $d$ 附近近似零均值，按该物理模型线性化，估计相对群落点的误差二阶矩。令 $\Delta_x=(I-J_l(\phi))d_x$，则
+\[
+ b=(0,\Delta_v,\Delta_p,0,0),\quad
+ P^+_{\rm Moment}=M_Y\big(D_E V D_E^\top+bb^\top\big)M_Y^\top .
+\]
+这里 $b$ 为分块列向量。GE 去掉 $bb^\top$。Moment 把未消除的均值偏移计入下一步的误差尺度，依赖物理条件模型，不能视为严格的群重置协方差。按此假设生成 6 万次扰动，二阶矩相对 Frobenius 误差为 0.87\%。真实数据需另行验证。
+
+\textbf{选择过程。} 在首批 34 窗中探索 12 种干预。全程 Moment 的 $J$ 为 57.79\%，水平 RMSE 均值 0.570 m，GE 为 59.07\%、0.602 m，EE 为 60.03\%、1.128 m。兼顾群落点和位置误差，追加测试前选定 Moment。候选从首次滤波更新起持续生效，不接收删测时段或参考轨迹。
+
+\lead{追加 93 个单元 \quad 单链路下覆盖率改善，联合达标率差异仍不确定}
+
+排除前两批删测用过的录制或场次。每单元取末窗，8 秒起仅留一条链路 10 秒，或完全断测 6 秒。每种干预恢复后评分 10 秒，20 Hz。$J$ 为水平误差 $\leq 0.20$ m 且航向误差 $\leq 15^\circ$ 的时间占比。$C_{95}$ 为位置与航向联合椭球覆盖率。按单元等权。
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+单链路 10 秒 & $J$ & $C_{95}$ & 航向 RMSE & 水平均值 & 水平中位 & 水平最坏 & 超 1 m\\
+\midrule
+GG &70.88\%&41.70\%&15.52$^\circ$&1.942&0.212&106.726&5\\
+EE &75.22\%&51.80\%&12.32$^\circ$&0.269&0.223&1.630&2\\
+GE &74.13\%&50.69\%&12.43$^\circ$&0.275&0.222&1.615&2\\
+\textbf{Moment} &73.47\%&51.74\%&12.44$^\circ$&0.279&0.222&1.772&2\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\includegraphics[width=\linewidth]{paired.png}
+
+\small
+图示 Moment 减各对照，线段为按单元配对重采样 20\,000 次的 95\% 百分位区间，未经多重比较校正。水平列均为每窗 RMSE 的统计量，单位 m。全断测后，GG、EE、GE、Moment 的 $J$ 依次为 79.87\%、79.17\%、80.13\%、79.80\%，四组均无超过 1 m 的窗口。
+\normalsize
+
+\textbf{对照解释。} 单链路下 Moment 的 $J$ 比 EE 低 1.75 个百分点（区间 $-4.15$ 至 0.09），比 GE 低 0.66 点。增加 $bb^\top$ 比 GE 多覆盖 1.05 点（0.11 至 2.15），尚未换来达标率优势。
+\newpage
+\head{均值下降和覆盖率上升分别说明什么？}
+\lead{03 \quad 用同一时刻的误差和椭球做交叉核对}
+
+对发布位置和航向 $u=(p_x,p_y,\psi)$，取分支输出 $u_i$、一阶投影矩阵 $S_i$、发布权重 $w_i$，记 $\delta_i=u_i-u$，角度差折回 $[-\pi,\pi)$。将分支内误差和分支间距同时计入
+\[
+ S=\sum_i w_i(S_i+\delta_i\delta_i^\top),\quad
+ C(e,S)=\frac{1}{N}\sum_{k=1}^{N}
+ {\bf1}\!\left\{e_k^\top S_k^{-1}e_k\leq 7.814728\right\}.
+\]
+$e$ 为水平与航向实际误差。阈值取三自由度卡方分布的 95\% 分位数。混合分布未必高斯，参考轨迹误差也未单列。$C_{95}$ 是误差尺度诊断，无法保证 95\% 的实际覆盖。
+\begin{center}
+\includegraphics[width=.98\linewidth]{breakdown.png}
+\end{center}
+
+\textbf{覆盖率。} 固定估计误差，更换椭球，再对反向替换取平均。以 $G,M$ 表示 GG 和 Moment，$C_{ij}=C(e_i,S_j)$。将交互项等分，得到
+\[
+ \Delta_S=\tfrac12[(C_{GM}-C_{GG})+(C_{MM}-C_{MG})],
+ \qquad \Delta_e=C_{MM}-C_{GG}-\Delta_S .
+\]
+总共增加 10.03 个百分点，椭球项为 6.92 点（配对区间 4.48 至 9.59），误差项为 3.11 点（$-2.60$ 至 8.76）。航向标准差均值由 $3.69^\circ$ 增至 $5.19^\circ$，航向单项覆盖由 53.01\% 增至 73.01\%。这是事后分解，不能据此推断各项的因果效应。
+
+\textbf{极端失效。} 保留全部单元时，Moment 相对 GG 的 $J$ 有 27 胜、29 负、37 平，差 $+2.59$ 个百分点（$-4.19$ 至 9.52）。水平 RMSE 超 1 m 的事件减少 3 次，无新增，配对精确检验双侧 $p=0.25$。只在敏感性分析中同步去掉 GG 误差最高的两条 UTIL 录制，GG、Moment、EE 均值分别为 0.276、0.265、0.254 m。93 个单元中，Moment 的水平 RMSE 相对 GG 有 42 次降低、51 次升高。
+
+\textbf{何时介入。} 事后只在第 18 秒起换成 Moment，$J$ 可达 76.25\%，但超 1 m 仍有 5 次。上图两条极端轨迹在恢复前最后一刻已偏离 26.42 和 5.41 m。晚切换后 RMSE 仍为 33.34 和 40.96 m。若全程使用 Moment，分别为 1.61 和 0.25 m。
+
+\newpage
+\head{在线触发能否兼顾自然运行和测距恢复？}
+\lead{04 \quad 保留原运动模型，复用上一轮的因果触发规则}
+
+每分支用过去测距构造带 1 秒指数记忆的局部信息矩阵 $G$，按上一轮固定尺度 $D$ 归一化。水平得分
+$s_p=1-\lambda_{\max}([(I+DGD)^{-1}]_{xy})$ 先达到 0.5，再连续 20 个发布点低于 0.5 时切换，维持至最近一个低分点后 1 秒。Recover 切到 EE，Adaptive 切到 Moment，其他时段使用 GG。两者均不读取未来时标。这是查看主结果后的追加分析。
+
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+同一批 93 单元 & 自然 $J$ & 断测 6 秒 $J$ & 单链路 $J$ & 单链路均值 (m) & 单链路最坏 (m)\\
+\midrule
+GG &83.25\% &79.87\% &70.88\% &1.942 &106.73\\
+EE &82.01\% &79.17\% &75.22\% &0.269 &1.63\\
+Moment &81.98\% &79.80\% &73.47\% &0.279 &1.77\\
+Recover &83.25\% &81.16\% &72.89\% &0.632 &34.79\\
+Adaptive &83.25\% &81.80\% &73.06\% &0.632 &34.72\\
+\bottomrule
+\end{tabular*}
+\end{center}
+自然窗评分为 5–30 秒。断测后 Adaptive 相对 GG 的 $J$ 增加 1.94 个百分点，区间为 0.13 至 4.12，相对 Recover 增加 0.64 点，区间为 $-1.07$ 至 2.54。单链路下最坏误差依然很大。触发时机、落点与后续重置的影响仍有耦合。
+
+\lead{按录制与场次核对适用范围}
+\textbf{来源构成。} 93 个单元含 UTIL 72、LSY 10、STAR-loc 6、AAU 4、VIUNet 1。91 窗有历史提示。单链路下按五个来源等权，GG、Moment、EE 的 $J$ 分别为 52.69\%、72.04\%、74.26\%。其中单条 VIUNet 为 0、95.00\%、94.50\%，AAU 则为 80.375\%、41.625\%、41.125\%。来源权重对结论影响很大。16 个既有单元的 12 秒单链路复核中，Moment 的 $J$ 从 GG 的 37.50\% 增至 43.25\%，但水平 RMSE 均值由 0.621 增至 1.017 m。
+
+\textbf{548 个自然窗。} 按录制、场次和来源逐层等权。GG 到 Moment 的 $J$ 在原五组 161 窗为 77.11\% 到 77.38\%，UTIL 310 窗为 81.63\% 到 80.96\%，Myhal 46 窗为 70.52\% 到 70.63\%。辅助 22 窗和 9 窗分别为 24.58\% 到 23.20\%、81.05\% 到 83.25\%。Myhal 有 11 窗参考不全。重启时采用旧版固定提示，未验证递归交接。
+
+\textbf{已用外场。} INSANE 过渡 3 的 17 个完整重启窗中，GG、Moment、EE 均有 16 窗超 1 m，室内 3 的 24 窗 $J$ 均约 20\%。两段内部有重叠。QDrone 仅验证位置，74 窗三者均有 20 窗超 1 m。杆臂未知取零。没有新增独立盲测场地。
+
+\lead{投稿判断}
+\key{可保留重置耦合的实验解释，尚无足够证据宣称不变滤波有独有优势。}
+后续应先验证测距恢复前能否识别不可恢复的漂移，并联合考察实际定位、覆盖率和极端失效。冻结方法后再引入新场地与文献方法复核。本轮对照用于机制归因，尚未重跑文献整机。
+\end{document}

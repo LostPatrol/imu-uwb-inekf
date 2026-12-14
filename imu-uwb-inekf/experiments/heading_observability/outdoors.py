@@ -13,7 +13,9 @@ METHODS = {'Base':(BASE,1),'Guard':(GUARD,1),'Speed':(SPEED,1)}
 CONTROLS = {'Unconditional':(SPEED|ALWAYS,1),'ESKF':(BASE,0),'Physical':(SPEED,0)}
 
 
-def windows(entry):
+def windows(entry,models=None,estimator=estimate):
+    if models is None:
+        models = METHODS
     site,name = entry.site,entry.name
     keys = dict(site=site,record=name)
     imu,z,_ = raw_packets(Path(entry.raw_path))
@@ -43,7 +45,7 @@ def windows(entry):
         u = np.c_[imu[idx,4:7]/9.81,np.degrees(imu[idx,1:4])]
         s = t,u,y,anchors,np.zeros(3)
         state = initialize(s)
-        paths = {key:estimate(s,state,.15,method=value,kind=kind)[0] for key,(value,kind) in METHODS.items()}
+        paths = {key:estimator(s,state,.15,method=value,kind=kind)[0] for key,(value,kind) in models.items()}
         grid = np.arange(100,600)/20
         xyz,mask = truth_at(zero+grid,g)
         for key,path in paths.items():
