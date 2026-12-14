@@ -1,0 +1,179 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}有限旋转 · 观测矩 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 6}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+
+\titleline{保留有限旋转，能否改善未知航向恢复？}
+\emphc{结论}\quad 解析计算成立。主效应可以由竖轴旋转近似复现，常规九点条件积分也给出同样的成败判定。在追加记录中，两者均未超过匹配 ESKF 或加性 UKF。暂缓将其作为 FUSION 独立方法投稿。
+
+\sub{为什么重新比较}
+\link{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian}使用单标签 IMU 与 UWB 距离差。前轮已修正观测行与注入坐标的匹配，表中的 L 是修正后群滤波。原作者实现仅为历史来源。前轮 20 条实测中，完整非线性观测 F 相对 L 恢复数从 129 提至 158。本轮判断这种收益是否来自可迁移的旋转平移耦合。
+
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+& 前轮全圆 & 追加全圆 & 前轮自然 & 追加自然\\
+& /240&/240&/20&/20\\\midrule
+匹配 ESKF（EE） &144&150&20&18\\
+加性 UKF（KA） &162&157&18&18\\
+一阶群（L） &129&119&13&13\\
+群 UKF（KG） &134&123&14&12\\
+仅替换观测的 UT &134&119&13&14\\
+竖轴解析（Y） &158&129&16&11\\
+完整积分（F） &158&130&16&11\\
+条件九点（C9） &158&129&16&11\\\bottomrule
+\end{tabular}
+\end{center}
+\textbf{相对同族基线与相对强基线，答案不同。}追加组 Y 相对 L 挽回 32 格、失去 22 格。相对 KA 挽回 25 格、失去 53 格。按录制 4 胜、10 负、6 平。每次删去一条，Y 相对 KA 净差仍在 $-13.6$ 至 $-8.8$ 个百分点之间。
+
+\sub{试验范围}
+前轮为 UTIL trial6、trial2 各八条及 Myhal Batman 四场。追加为 UTIL trial5 八条、手飞七条和 Myhal Dogman 五场。后者四场与前轮共享场次。项目历史已接触数据，不能算外部盲测。人工初差每 $30^\circ$ 一格，每条共十二格。全圆占比衡量网格覆盖，不能解释成实际启动成功率。自然启动仅使用传感器给初态，两批均没有超过 $8^\circ$ 的航向初差。另见第 5 页天然大初差案例。
+\newpage
+
+\titleline{竖轴近似下，观测矩可显式求出}
+\sub{确定要积分的量}
+对同一时刻与包时刻差 $\tau$，标签预测 $q=p+\tau v+R\ell$，$g=\nabla h(q)$，$h$ 为有符号距离差。共同物理切向量 $\xi\sim N(0,P)$，旋转块为 $\phi$。左乘群校正的有限标签位移和本轮代理观测为
+\[
+ w=W\xi=\delta p+\tau\delta v-[R\ell]_\times\phi,\qquad
+ \Delta q=J_l(\phi)w,\qquad G=g\tr J_l(\phi)w .
+\]
+G 仅对距离函数取一阶。Y 在 $J_l$ 内只保留 $\theta=\phi_z=sZ$，$Z\sim N(0,1)$，保留 $w$ 内全部三轴扰动、杆臂及相关性。令 $t=P_{:,\theta}/s$，$b=Wt$，$S=WPW\tr$。则 $\xi=tZ+\epsilon$，$\epsilon$ 与 $Z$ 独立。
+\[
+ k=(0,0,g_z)\tr,\quad c=g-k,\quad d=(g_y,-g_x,0)\tr,\quad
+ a=J_l(\theta e_z)\tr g=k+\frac{\sin\theta}{\theta}c+\frac{1-\cos\theta}{\theta}d .
+\]
+\sub{均值、互协方差与方差}
+记 $e=\exp(-s^2/2)$，$A=\sqrt{\pi/2}\,\mathrm{erf}(s/\sqrt 2)/s$，$K(s)=s^2A+e-1$。由高斯特征函数及对频率积分，$\mathbb E[\sin(sZ)/(sZ)]=A$，$\mathbb E[(1-\cos(sZ))/Z^2]=K(s)$。令 $B=K(2s)/(2s^2)$，
+\[
+ C=2K(s)/s^2-B,\quad B_2=(1-e^4)/(2s^2),\quad C_2=(3/2-2e+e^4/2)/s^2.
+\]
+写 $M(u,v,w)=kk\tr+u(kc\tr+ck\tr)+vcc\tr+wdd\tr$，则 $\mathbb E[aa\tr]=M(A,B,C)$，$\mathbb E[Z^2aa\tr]=M(e,B_2,C_2)$。从 $Y=a\tr(bZ+W\epsilon)$ 得
+\[
+\begin{aligned}
+ \mu&=(1-e)d\tr b/s,\\
+ \mathrm{Cov}(\xi,Y)&=PW\tr(k+Ac)+t(e-A)c\tr b,\\
+ \mathrm{Var}(Y)&=\mathrm{tr}\{(S-bb\tr)M(A,B,C)\}
+ +b\tr M(e,B_2,C_2)b-\mu^2 .
+\end{aligned}
+\]
+分母为零时取连续极限。观测噪声另加。$s=2$ rad 时 $A=0.5981$，$e=0.1353$。相关方向与独立方向的衰减不同，不能统一替换为常数增益。
+
+\emphc{精确性范围}\quad 闭式是 Y 的精确矩。F 直接计算 $h(q+\Delta q)$，并不等于 $h(q)+Y$。二者后续均使用线性增益与单高斯递推。
+\newpage
+
+\titleline{三维群作用可精确消去径向积分}
+\sub{先消去与旋转条件独立的其余变量}
+取 $LL\tr=P_{\phi\phi}$，$T=P_{:,\phi}L^{-\mathsf T}$，$R_0=P-TT\tr$。假设旋转边缘正定。可以生成 $\xi=Tnr+\epsilon$，其中 $n$ 在单位球面均匀分布，$r$ 取有符号半径，密度为 $r^2\mathcal N(r;0,1)$，$\epsilon\sim N(0,R_0)$，三者独立。于是 $\phi=Lnr$。给定方向，设
+\[
+ \rho=\|Ln\|,\quad u=Ln/\rho,\quad k=uu\tr g,\quad c=g-k,\quad d=g\times u,\quad b=WTn .
+\]
+此时 $a=J_l(\phi)\tr g$ 仍取第 2 页形式，角度为 $\rho r$。记 $x=\rho^2,\ E=\exp(-x/2),\ H=\exp(-2x)$。用 $\mathbb E_{Z\sim N(0,1)}[Z^2\cos(\rho Z)]=(1-x)E$ 及奇偶性，得
+\[
+ \bar a=k+Ec,\qquad a_2=\mathbb E_r[r^2 a]=3k+(3-x)Ec,\qquad
+ \mu_n=\frac{1-(1-x)E}{\rho} d\tr b .
+\]
+记 $M_j=\mathbb E_r[r^j aa\tr]$，$j=0,2$。矩阵沿 $kk\tr,kc\tr+ck\tr,cc\tr,dd\tr$ 的系数分别如下。
+\begin{center}\small
+\begin{tabular}{ccccc}\toprule
+&$kk\tr$&混合项&$cc\tr$&$dd\tr$\\\midrule
+$M_0$ &1&$E$&$(1-H)/(2x)$&$(3/2-2E+H/2)/x$\\
+$M_2$ &3&$(3-x)E$&$[1-(1-4x)H]/(2x)$&$[3/2-2(1-x)E+(1-4x)H/2]/x$\\\bottomrule
+\end{tabular}
+\end{center}
+\[
+\begin{aligned}
+ \mathbb E G &=\mathbb E_n\mu_n,\\
+ \mathrm{Cov}(\xi,G)&=\mathbb E_n\left[R_0W\tr\bar a+Tn(b\tr a_2)\right],\\
+ \mathrm{Var}(G)&=\mathbb E_n\left[\mathrm{tr}(WR_0W\tr M_0)+b\tr M_2 b\right]-(\mathbb E G)^2.
+\end{aligned}
+\]
+\sub{独立计算检查}
+40 条记录各取自然、半圈两个起点，冻结一阶群轨迹首包和约 0.1、0.5、1、2、5、10 秒位置的下一包，共 560 个先验。球面用 $24\times48$ 方向点，三维直角坐标用 $6\times6\times53$ 点。两路均值、方差、互协方差逐分量绝对差最大 $4.95\times10^{-9}$ 以内。Y 与 83 点一维求积最大差 $4.45\times10^{-16}$ 以内。各分量单位不同，这些数字只作实现核对。三维结果尚需两维方向积分，未宣称完全闭式。
+\newpage
+
+\titleline{相同切向协方差不能保证相同的物理先验}
+\sub{同一个物理样本如何换图}
+设 $s_0=R\ell$，固定世界平移误差 $u_p=\delta p+\tau\delta v$ 和同一实际转动 $D$。取主值旋转向量 $\varphi=\log(D)^\vee$，则
+\[
+ u_p+(D-I)s_0
+ =J_l(\varphi)\big[J_l(\varphi)^{-1}u_p-[s_0]_\times\varphi\big].
+\]
+同一物理分布换图，观测似然和物理量的联合统计保持不变。右边平移坐标一般随旋转改变，其分布不再是原来的独立高斯。若用相同切向样本直接令平移为 $J_l(\phi)u_p$，则换了物理分布。对于独立的纯竖轴旋转和水平平移，
+\[
+ \frac{\mathbb E\|J_l(\theta e_z)u_p\|^2}{\mathbb E\|u_p\|^2}
+ =\mathbb E\!\left[\frac{4\sin^2(\theta/2)}{\theta^2}\right]
+ =2K(s)/s^2 .
+\]
+$s=2$ 时该比值约为 0.764，水平 RMS 比约为 0.874。相同数字的先验会隐含不同平移尺度。该比例仅对独立水平分量成立，不是通用增益。
+
+\sub{单包固定先验检查}
+沿用 560 个时点，每处用 4096 个相同 Sobol 样本。世界加性分布转主值群坐标再注入，标签位移与距离差最大偏差分别小于 $8\times10^{-16}$ m 和 $3.6\times10^{-15}$ m。保留原来同一竖轴变量计算互协方差，最大差 $5.6\times10^{-17}$ 以内。直接复用高斯坐标时，首包两套预测距离差之差的 RMS 除测量标准差，中位数为 1.30。首包约 11.6\% 的切向旋转超出主值球，分支选择不可忽略。
+
+\sub{递推交叉对照}
+对同样的输入均值与协方差，行指定生成物理样本的方式，列指定均值注入与协方差重置。每格为追加全圆成功数 / 自然成功数，分母分别为 240 和 20。
+\begin{center}
+\begin{tabular}{lcc}\toprule
+原始距离差积分 & 群注入与重置 & 加性注入与重置\\\midrule
+群指数生成标签 & F 130 / 11 & EF 142 / 20\\
+加性平移生成标签 & A 122 / 13 & EA 151 / 19\\\bottomrule
+\end{tabular}
+\end{center}
+\emphc{不能将单包等价外推成整段等价。}第一步之后均值和协方差沿各自路径演化。EF 是交叉诊断，前轮仅 122/240、19/20，且有一格水平误差超过 10 m。追加自然全中不能确立稳定优势。
+\newpage
+
+\titleline{跨录制结果与反例}
+\includegraphics[width=\linewidth]{test.png}
+
+\small 前轮 T、U、B 与追加 V、M、D 分开。右图依次为试飞 trial5、手飞、Dogman。每行十二个初差，颜色表示净增减。评价使用 0.6 s 前缀和 20 s 回放。航向误差 $\le15^\circ$ 且水平误差 $\le0.2$ m 连续 101 个 50 Hz 点判成功。失败时延计 20 s，$J$ 为第 5--20 秒联合达标占比。\normalsize
+
+\sub{平均数掩盖了什么}
+追加手飞组 Y 仅 29/84，KA 为 53/84。Dogman 则为 47/60 对 44/60。追加全圆 Y、KA、EE 的 $J$ 分别为 34.64\%、41.85\%、39.50\%。Y 的自然成功数比一阶 L 少两条。全圆变化无法直接当作开机收益。
+
+\sub{实际大航向初差的单例}
+查看主组结果后，追加 Myhal 尚未计入的全部十个设备起点，单独归档。仅 B23 初差为 $-168.81^\circ$。这条记录在既往坐标审计中已使用。下表时延含 2 s 连续达标时间。
+\begin{center}\small
+\begin{tabular}{lrrrrrr}\toprule
+& EE & L & Y & F & KG & KA\\\midrule
+首次恢复 / s &16.56&17.54&17.54&17.54&16.50&13.74\\
+$J$ / \% &36.8&38.1&37.7&37.8&38.9&69.1\\\bottomrule
+\end{tabular}
+\end{center}
+这条记录说明大角度并非必然失败，也无法支持解析群校正更优。十个起点中 A12 与 E21 的十种方法都未达标。不能用同场多设备来增加独立场次数。
+\newpage
+\titleline{成熟方法的替代性与投稿判断}
+\sub{数值替代与代价}
+固定 $\theta$ 后，$a\tr w$ 对其余状态条件线性。将其条件分布解析积分，仅对 $\theta$ 做普通 Gauss--Hermite 求积。C9 与 Y 在两组合计 480 个网格条件和 40 个自然起点的成败逐项相同，$J$ 仍有微小差异。C5 在追加 D12、$90^\circ$ 有一次水平误差超 10 m。G 在追加全圆与 Y 相差一格，完整 F 相对 Y 有五得四失。
+\begin{center}\small
+\begin{tabular}{lrrrrrr}\toprule
+20 s 回放 / ms &EE &L &Y &C9 &F &KA\\\midrule
+V12 &43&115&138&152&554&194\\
+M33 &23&59&70&78&272&143\\
+D21 &41&113&138&150&533&187\\\bottomrule
+\end{tabular}
+\end{center}
+本机预热后单线程交错各五次取中位，排除磁盘与统计时间。仅代表当前实现。Y 明显快于本次 F，与 C9 相比节省约 8--10\%，慢于 EE。
+\sub{哪些对照值得信任}
+KG、KA 参考 \link{https://arxiv.org/pdf/2002.00878\#page=6}{UKF-M 算法 2}，均用 15 维 sigma 点传播和观测，姿态均在旋转群上。KG 用群平移，KA 用世界加性平移。采用相同切向过程噪声、门控及各自重置。去掉 KG 的显式重置后，追加全圆从 123 升至 140；缩小点扩展尺度从 123 降至 118。两者均未超过 KA。不能将这几种配置视为所有 UKF 的最优结果。
+
+另有六维三阶球径观测对照 CK，追加 240 格中 233 格超限或中止。初始竖轴采样约 4.90 rad，超出主值范围。98 组独立公式复算未发现计算不符，但未查清整段失稳的充分原因。保留失败，不用这组对照证明收益。
+\sub{研究取舍}
+\link{https://arxiv.org/abs/2301.09130}{高斯三角矩}、\link{https://doi.org/10.1080/01621459.1997.10474018}{球径积分}和\link{https://arxiv.org/abs/2612.08074}{高阶观测统计}都有先例。本文可保留的内容为特定群作用下的显式矩、三维降维及物理先验核验。未确认公式首创。标准条件积分足以复现成败，未获得普遍精度收益，也没有恢复概率保证。建议将结果作为几何滤波评价的技术材料，暂缓以扩大捕获范围为题投稿。
+\end{document}
