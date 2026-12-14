@@ -1,0 +1,156 @@
+\documentclass[a4paper,UTF8,11pt]{ctexart}
+\usepackage[left=19mm,right=19mm,top=19mm,bottom=21mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,fancyhdr}
+\usepackage[colorlinks=true,urlcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}IMU / UWB \quad 不变滤波研究}
+\fancyhead[R]{\small\color{ink}理论、先行工作与实测证据 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究评估 \quad FUSION 2027}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 5}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par{\large\bfseries\color{sea}#1\par}}
+\newcommand{\emphc}[1]{{\bfseries\color{rust}#1}}
+\newcommand{\tr}{^{\mathsf T}}
+\newcommand{\dd}{^\circ}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\link}[2]{\href{#1}{\textbf{#2}}}
+\begin{document}
+\titleline{纯位置观测为什么会改变航向？}
+\emphc{结论}\quad 在给定的物理独立先验下，可严格证明某类逐次群更新产生额外的航向修正。一般风险已有文献指出。同帧顺序问题有标准解法，异步实测中去掉耦合项的收益又依赖初始化。现阶段不建议按原题投稿。
+
+\sub{01\quad 三个问题要分开判断}
+\begin{center}
+\begin{tabular}{@{}p{.235\linewidth}p{.69\linewidth}@{}}\toprule
+科学问题 & 核查结论\\\midrule
+重置是否改变信息？ & 在明确的零信息模型中，第一次重置使局部高斯沿纯航向方向的精度增加，航向边缘方差暂时不变。第二次观测才可能压缩该边缘。\\
+顺序差是否人为造成？ & i-ASL 一条消息含八个距离，逐条注入会有明显顺序差。作者公开 LIEKF 已联合更新。UTIL 的 79 条原始录制内没有重复的 TDoA 时间戳。\\
+是否值得做新算法？ & 在真实时序、实际杆臂及 IMU 下能测到相关影响。初值符合所设不确定性时，删项没有稳定优于匹配加性滤波器。\\\bottomrule
+\end{tabular}
+\end{center}
+\sub{02\quad 最接近的先行工作}
+\link{https://arxiv.org/pdf/2507.04568v2\#page=8}{Ge 等，预印本 v2，第 8 页 Remark 4.10} 已明确提出，重置雅可比可能将可观方向的信息混入不可观方向，导致信息增长。其\link{https://doi.org/10.1016/j.conengprac.2025.106656}{期刊版}发表于 Control Engineering Practice 167（2026）。\link{https://arxiv.org/pdf/2603.07143v3\#page=26}{Berkane 2026 教程，第 26 页}也将重置下的一致性列为需要区分的性质。一般风险不能作为首创。
+
+本次可保留的增量是一个\textbf{可证伪的具体命题}。在平面航向、无杆臂、独立物理先验和无传播的条件下，给定第一次平移修正，能否提前算出下一次测距会不会带来额外航向增益，以及增益与方差变化有多大？第 2 页给出闭式答案。此次公开检索没有找到完全相同的两包推导，但也没有证明其首创性。
+
+\sub{03\quad 与起点论文的关系}
+Oursland 与 Mehrabian（RO-MAN 2024）式 (24) 给出 Joseph 协方差更新，式 (33)--(38) 处理距离差与坐标变换。\link{https://github.com/oursland/imu-uwb-inekf/blob/main/scripts/estimation/inekf.py}{公开代码}左乘校正后没有额外乘完整重置雅可比。这里记更新后的协方差为 $P_c$，实验室采用的完整群重置另算 $P^+=J_l(d)P_cJ_l(d)\tr$，其中 $d$ 为带符号左乘增量。两者不应混称原算法。
+
+\sub{04\quad 最能影响判断的反证}
+在 78 条近静止片段中，初值对准时，删项令 51 条的航向误差变小；按同一个宽先验扰动初始化，改善数降至 39 条。前者回答正确初值能否保持，后者才更接近不确定初值下的估计问题。用前者支持后者会高估实际收益。
+
+{\small 本报告使用已分析过的数据。第 2--3 页是数学与代码核验，第 4 页是事后实测分析。所有比较均未修改生产默认算法。}
+\newpage
+\titleline{从精确后验到两次更新的闭式判据}
+\sub{01\quad 必须先说明哪个概率分布独立}
+已知倾角，$\psi$ 是绕世界竖轴的角度，$p$ 是标签位置。前后两个测量之间没有传播，似然只依赖 $p$。若 $\pi(\psi,p)=\pi_\psi(\psi)\pi_p(p)$，则对任意观测集合 $Z$，
+\[
+ \pi(\psi\mid Z)\ \propto\ \pi_\psi(\psi)\int L(Z\mid p)\pi_p(p)\,\mathrm dp
+ \quad\Longrightarrow\quad \pi(\psi\mid Z)=\pi_\psi(\psi).
+\]
+这允许非线性测距和距离差。若 $p$ 改指 IMU 原点，标签在 $p+R\ell$，非零水平杆臂、动力学和已有相关性均可能使结论失效。航向修正本身不构成错误证据。
+
+\sub{02\quad 第一步改变方向精度，第二步改变边缘}
+以平面为例，$J(x,y)\tr=(-y,x)\tr$。在共同物理切空间，第一次只修正位置 $u$。指数回缩的位置落点为 $p+J_l(\theta)u$，$J_l(\theta)=I+\theta J/2+O(\theta^2)$。即使落点的角增量为零，微分仍为 $b=Ju/2$，三维形式为 $-\sk uR/2$ 作用于机体右扰动。设重置前协方差为 $\operatorname{diag}(s^2,C)$，$C\succ0$。微分传递得到
+\[
+ D=\begin{bmatrix}1&0\\ b&I\end{bmatrix},\qquad
+ P_1=D\operatorname{diag}(s^2,C)D\tr
+ =\begin{bmatrix}s^2&s^2 b\tr\\ s^2 b&C+s^2bb\tr\end{bmatrix}.
+\]
+令 $e=(1,0,0)\tr$。由分块求逆，$e\tr P_1^{-1}e=s^{-2}+b\tr C^{-1}b$，但 $(P_1)_{11}=s^2$。前者是局部高斯在固定位置下的方向精度，并非航向边缘精度，更非传感器产生的新 Fisher 信息。
+
+第二包的线性化行为 $[0,\ g\tr]$，创新 $r$，独立噪声方差 $W>0$。令 $a=g\tr b$，$V=W+g\tr Cg$。直接代入卡尔曼公式，
+\[
+ \boxed{\ \delta\psi=\frac{s^2 a r}{V+s^2a^2},\qquad
+ (s_2^2)^{-1}-(s^2)^{-1}=\frac{a^2}{V}\ } .
+\]
+航向边缘精度增加当且仅当 $g\tr Ju\ne0$。修正角还要求 $r\ne0$。平行方向不触发，正交方向在给定模长和 $V$ 时精度增量最大。对称交换导致反号需额外的对称几何。
+
+\sub{03\quad 近似来自哪里}
+对独立物理先验，固定物理平移 $u$ 在指数坐标对应 $J_l(\theta)^{-1}u=u-\theta Ju/2+\cdots$。一阶位置观测忽略了角度与平移的乘积，条件化后仍用零互协方差，随后却在非零 $u$ 处保留回缩微分。两者没有抵消。\emphc{完整微分可以算对，后验近似仍会失真。}
+
+{\small 若本来就在指数坐标取独立各向同性 $v\sim N(0,\sigma^2I)$，则 $p-p_0=J_l(\theta)v$ 的条件方差为 $\sigma^2\operatorname{sinc}^2(\theta/2)I$，此处 $\operatorname{sinc}(x)=\sin(x)/x$。此先验下位置可改变角度分散度，对称角先验仍保持正负对称。}
+
+\sub{04\quad 从反例到一类更新的判别条件}
+对任意形如 $D$ 的传递，若要求对所有允许的下一包梯度 $g\in\mathcal G$ 都保持航向边缘，则必须且只须 $b\in\operatorname{span}(\mathcal G)^\perp$。直接由上式平方项为零可得。梯度张成水平面时要求 $b=0$。该结论只约束零信息模型，不能推出运动中应切断真实的位置与航向相关性。
+\newpage
+\titleline{同一组测量，标准联合更新已经足够吗？}
+\sub{01\quad 用作者原类与已有 15 维实现交叉核验}
+$R=I$，初始位置零，真实位置 $(0.2,0.2,0)$ m。两对测站分别在 $\pm2e_x,\pm2e_y$ m。位置标准差 0.5 m，航向标准差 2 rad，TDoA 方差 $0.14$ m$^2$，杆臂为零。首包平移约 0.17456 m。以下数值为受控反例，不代表原论文实测效果。
+\begin{center}\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+实现与调用 & 先 $x$ 后 $y$ & 先 $y$ 后 $x$ & 最终航向方差（rad$^2$）\\\midrule
+作者类连续调用两次 correct & 0 & 0 & 4.0000\\
+作者类中间调用 predict，$\Delta t=0$ & $+19.628\dd$ & $-19.628\dd$ & 2.8026\\
+完整群微分 GG & $+12.655\dd$ & $-12.655\dd$ & 3.6140\\
+物理加性 EE、删项 GX、一次联合更新 & 0 & 0 & 4.0000\\\bottomrule
+\end{tabular}
+\end{center}
+第一行第二次仍用旧先验，不能算成功融合。第二行只把后验传给下一包，非原始事件流。右不变协方差若原样沿用，纯平移后换回物理误差会出现 $b=Ju$，完整微分将其减半；左不变坐标保持原协方差在此特例中给出 $b=0$。不能把“不做显式重置”当成唯一对照。独立用矩阵指数 Fréchet 导数检验 2,000 组随机平面状态、修正与正定协方差，两种注入微分及两条精度等式最大绝对误差均小于 $10^{-9}$。
+
+\sub{02\quad 同帧重排是压力测试}
+对 i-ASL 三条飞行各取前 45 秒，前 0.6 秒初始化，首姿倾角对齐后不额外偏转。只反转同一条消息内的距离顺序。下表为 5--44.95 秒航向差 RMS 的三条等权均值。首帧列单独使用无传播的共同先验。拟合协方差来自前缀匀速测距设计矩阵，假定测距标准差 0.15 m，未校准相关噪声。
+\begin{center}\small
+\begin{tabular}{@{}lrrrr@{}}\toprule
+航向、位置先验 & 首帧 GG 差 & 全程 GG 差 & 全程 EE 差 & 全程联合更新差\\\midrule
+2 rad，0.5 m & 105.24° & 126.14° & 3.77° & $<10^{-6}$°\\
+1 rad，0.1 m & 22.64° & 111.94° & 0.38° & $<10^{-6}$°\\
+1 rad，前缀拟合 & 3.13° & 110.31° & 0.48° & $<10^{-6}$°\\
+5°，0.1 m & 0.16° & 112.77° & 0.04° & $<10^{-6}$°\\\bottomrule
+\end{tabular}
+\end{center}
+固定同一先验的 $H_i$、残差、门控与权重，独立噪声下信息增量 $\sum_i H_i\tr W_i^{-1}H_i$ 可交换，单次注入即可。相关噪声应同步置换联合协方差。消除顺序差不保证航向正确，1 rad、0.1 m 的联合更新航向 RMSE 仍为 39.04°。窄先验没有额外航向真值支持。
+
+\emphc{现实性核查}\quad \link{https://github.com/i-ASL/Tightly_Coupled_UWB-IMU_Fusion/blob/374d272087030b581e8ff340ae1f9a358a6417e1/src/tightlyCoupledFusionLIEKF.cpp\#L110-L130}{i-ASL 公开 LIEKF}使用八维联合校正。上表逐条运行的是本项目实验核。UTIL 共 3,570,661 条原始 TDoA，按录制检查没有同刻重复，不应重排。
+
+{\small 顺序差无需动捕。航向 RMSE 则依赖同录制后段的离线配准，并非独立校准验证。45 秒内存在实际运动、非线性与鲁棒门控，全程轨迹差不能全部解释为第二页公式中的虚假增益。}
+\newpage
+\titleline{真实异步测距：保留时间顺序，改变初值}
+取 UTIL 全部 79 条录制最初 0.5 秒。相对首个动捕姿态，最大位移 $\le1$ cm、转动 $\le1\dd$ 的有 78 条，首尾航向实际变化绝对值最大 0.318°。余下一条最大转动 1.016°，保留在逐条表。每条仅用一个片段，共 13,951 个异步观测，不换序、不删测。
+
+\sub{01\quad 可证明的零信息与实际杆臂分开检验}
+静态、倾角已知、零杆臂是附加模型约束。将真实距离差放入此模型，GG 航向改变量绝对值中位数 5.15°，11 条超过 15°，航向方差中位数从 1 降至 0.841 rad$^2$。EE 与整段共同线性化均低于 $10^{-8}$°。整段处理要等待 0.5 秒。
+
+恢复标定杆臂，在静态模型下对三维标签位置和航向作非线性积分。假定独立高斯测距噪声时，参考后验圆均值移动中位数 3.02°，最大 54.41°，两档求积最大差 $<10^{-5}$°。非零杆臂、测距偏差与异常值使大幅转动也有可能。数值收敛不能证明噪声模型正确。独立运行作者类及其有向锚对选择，转动中位数 2.01°，11 条超过 15°，输入包与先验坐标不同，不能归因到实验核的重置项。
+
+\sub{02\quad 保留 IMU、真实杆臂和全部异步测距}
+15 维匹配回放，初速度为零，首姿、位置用动捕对准。再按先验扰动姿态、位置与速度，每条 8 对正负样本。航向标准差 1 rad，位置 0.1 m。以下均为末时刻航向绝对误差的均值，先在录制内平均。GX 只删除 GG 的位置耦合块，EE 为匹配加性校正，保持为直接沿用初始航向。
+\begin{center}\small
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+初始化 & GG & GX & EE & GX 改善 & GG 减 GX，95\% 配对区间\\\midrule
+对准 & 9.29° & 6.84° & 5.93° & 51/78 & $+2.45\dd\ [0.13,4.92]$\\
+扰动 & 48.03° & 48.16° & 47.61° & 39/78 & $-0.12\dd\ [-1.63,1.31]$\\\bottomrule
+\end{tabular}
+\end{center}
+\includegraphics[width=\linewidth]{pairs.png}
+
+{\small 每点一条录制。对角线上方为 GX 误差较低。扰动后保持航向的误差为 45.42°。将航向标准差收至 15° 时，扰动组 GG、GX、EE 为 12.15°、11.96°、11.96°。对准组 1 rad 时，GG 与 GX 水平误差中位数为 8.08、8.04 cm。区间为录制等权重采样 2 万次，场地相同，38 条来自布局四。}
+\newpage
+\titleline{创新性与 FUSION 投稿判断}
+\sub{01\quad 先行工作已经覆盖到哪里}
+\textbf{一致性。}\ \link{https://people.csail.mit.edu/ghuang/paper/Huang2009IJRR.pdf}{Huang、Mourikis 与 Roumeliotis}分析 EKF-SLAM 的虚假信息。\link{https://arxiv.org/abs/1903.05384}{Brossard、Barrau 与 Bonnabel}用误差定义与对称性相容解释不可观方向的保持。这里固定测站坐标，讨论零杆臂且缺少运动耦合时的航向边缘，不能直接套用 SLAM 的全局旋转平移自由度。
+
+\textbf{流形重置。}\ \link{https://arxiv.org/abs/2309.06008}{Ge、van Goor 与 Mahony}讨论流形上的重置与传递。\link{https://arxiv.org/abs/2506.01514}{Maurer 等，定理 1}和\link{https://arxiv.org/abs/2507.04568v2}{Ge 等}给出完整重置下左右不变实现的等价结果。坐标等价并不蕴含与精确贝叶斯边缘一致。Ge 等的 Remark 4.10 已直接预见风险，本文两步公式把方向精度和航向边缘精度区分开，并给出几何触发条件。
+
+\textbf{逐次与联合校正。}\ \link{https://arxiv.org/abs/1503.02857}{Raitoharju 等}研究非线性测量分组和更新次序。\link{https://www.mdpi.com/1424-8220/18/5/1414}{顺序乘法 EKF 研究}讨论逐次重线性化与重置的时机。\link{https://arxiv.org/abs/2408.00417}{Gramsch 等，FUSION 2024}在扩展目标跟踪中讨论批处理消除顺序依赖。对象不同，不能视为同一航向推导，但仅靠批量更新很难主张创新。
+
+\sub{02\quad 审稿人最可能提出的三个质疑}
+\textbf{所观察的故障是否由自己引入？}\quad 同帧逐包注入来自实验设计，两个公开实现都不能证明这种部署故障。真实异步数据的配对干预支持局部作用，尚无第三方原生完整重置实现的独立复现。
+
+\textbf{一般风险已知，还剩什么？}\quad 两步充分必要条件与可复算的 UWB 反例是候选贡献。证明限于给定回缩、独立先验、无姿态信息与静态片段，尚未给出带偏置、运动激励和任意相关先验的多时刻结论。对称性丢失与实际定位性能的关系未一般化。
+
+\textbf{是否需要新方法？}\quad 同帧不用。跨时刻把整段当作静态联合更新会引入延迟和运动模型误差。GX 是因果干预对照，尚无依据将其作为通用修正发布。
+
+\sub{03\quad 投稿决策}
+\link{https://www.fusion2027.org/call-for-papers}{FUSION 2027 征稿}接受理论与实验研究。当前建议\emphc{保留为研究笔记，暂停原题投稿}。重新立项应有实质增量，例如把两步条件推广到含传播的可检验判据，预测何时失真且何时不会，并在独立公开滤波实现中用原生时序验证。若只复现同帧重排或只改善真值对准初值，不建议继续扩展。
+
+\sub{04\quad 本次检索的边界}
+检索截至 2026-12-15，覆盖中英文公开网页、可读论文全文与预印本、引用线索及源码。先查重置与顺序，再由 Berkane 的参考文献 [45] 回到 Ge 等原文，核实风险表述并用标题和关键词追查后续工作。没有系统检索所有付费引文数据库，不能据此宣称首次发现。
+
+{\small 检索词、实现差异、复现依赖及逐录制证据见实验目录 reset\_audit。}
+\end{document}
