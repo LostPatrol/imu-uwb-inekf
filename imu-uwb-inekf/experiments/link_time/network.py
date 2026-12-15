@@ -70,7 +70,7 @@ def identifiers(d):
 
 @njit(cache=True,nogil=True)
 def track(R,x,P,Q,group,imu,lever,idx,aa,bb,diff,y,Z,sigma,fraction,T,ids,model,tape=None,exchange=None,
-          states=None):
+          states=None,position_step=None,snapshots=None,resume=None,probe=None):
     # C and V are the cross and radio blocks in the same physical tangent
     # used by both branches. Time update of the radio process is exact.
     n = Z.shape[1]
@@ -83,6 +83,11 @@ def track(R,x,P,Q,group,imu,lever,idx,aa,bb,diff,y,Z,sigma,fraction,T,ids,model,
     history = np.zeros((1+ids.max() if ids.size else 1,2))
     hist = np.empty((max(0,(len(imu)-440+4)//5),10))
     j,last = 0,0
+    # R has uncolored observation noise. Checkpoint only its causal adaptation state.
+    if resume is not None:
+        assert fraction==0. and model==2
+        history[:] = resume[0][:len(history)]
+        last = resume[1]
     score,dev,count,component = 0.,0.,0.,0.
     for k in range(len(imu)+1):
         if k>0:
@@ -146,7 +151,32 @@ def track(R,x,P,Q,group,imu,lever,idx,aa,bb,diff,y,Z,sigma,fraction,T,ids,model,
                 V -= np.outer(t,t)/S
             P = L@(P-np.outer(l,l)/S)@L.T
             P = .5*(P+P.T)
+            # Paired feedback diagnostic. Record nominal posterior means, or
+            # constrain selected non-position means to that unperturbed run.
+            if probe is not None:
+                flags,reference = probe
+                if flags==0:
+                    reference[j,:9] = R.reshape(9)
+                    reference[j,9:24] = x
+                else:
+                    if flags&1:
+                        x[:3] = reference[j,9:12]
+                    if flags&2:
+                        R = reference[j,:9].copy().reshape(3,3)
+                    if flags&4:
+                        x[6:] = reference[j,15:24]
             j += 1
+        if snapshots is not None and k>=440 and k<len(imu) and (k-440)%100==0:
+            assert fraction==0. and model==2
+            rec = (k-440)//100
+            snapshots[0][rec] = P
+            snapshots[1][rec] = history
+            snapshots[2][rec] = last-k
+        # Experimental one-time intervention, after this epoch's packets.
+        # Translate only the world horizontal position, in the physical tangent.
+        if position_step is not None and k==position_step[0]:
+            x[3] += position_step[1]
+            x[4] += position_step[2]
         # Optional every-50-ms posterior and proper prequential score.
         # The same kernel can also follow a freshly initialized short segment.
         if states is not None and k%5==0:
