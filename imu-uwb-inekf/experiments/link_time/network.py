@@ -69,7 +69,8 @@ def identifiers(d):
 
 
 @njit(cache=True,nogil=True)
-def track(R,x,P,Q,group,imu,lever,idx,aa,bb,diff,y,Z,sigma,fraction,T,ids,model,tape=None,exchange=None):
+def track(R,x,P,Q,group,imu,lever,idx,aa,bb,diff,y,Z,sigma,fraction,T,ids,model,tape=None,exchange=None,
+          states=None):
     # C and V are the cross and radio blocks in the same physical tangent
     # used by both branches. Time update of the radio process is exact.
     n = Z.shape[1]
@@ -79,8 +80,8 @@ def track(R,x,P,Q,group,imu,lever,idx,aa,bb,diff,y,Z,sigma,fraction,T,ids,model,
     V = V0.copy()
     mean = np.zeros(n)
     C = np.zeros((len(P),n))  # the legacy covariance includes three inactive slots
-    history = np.zeros((1+ids.max(),2))
-    hist = np.empty(((len(imu)-440+4)//5,10))
+    history = np.zeros((1+ids.max() if ids.size else 1,2))
+    hist = np.empty((max(0,(len(imu)-440+4)//5),10))
     j,last = 0,0
     score,dev,count,component = 0.,0.,0.,0.
     for k in range(len(imu)+1):
@@ -146,6 +147,14 @@ def track(R,x,P,Q,group,imu,lever,idx,aa,bb,diff,y,Z,sigma,fraction,T,ids,model,
             P = L@(P-np.outer(l,l)/S)@L.T
             P = .5*(P+P.T)
             j += 1
+        # Optional every-50-ms posterior and proper prequential score.
+        # The same kernel can also follow a freshly initialized short segment.
+        if states is not None and k%5==0:
+            row = states[k//5]
+            row[:9] = R.reshape(9)
+            row[9:24] = x
+            row[24] = score
+            row[25] = np.sqrt(P[6,6]+P[7,7])
         if k>=440 and k<len(imu) and k%5==0:
             row = hist[(k-440)//5]
             row[:3] = x[3:6]
