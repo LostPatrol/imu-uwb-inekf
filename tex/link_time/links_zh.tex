@@ -1,0 +1,264 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=20mm,right=20mm,top=21mm,bottom=21mm,headheight=16pt]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\definecolor{ink}{HTML}{153549}
+\definecolor{sea}{HTML}{007769}
+\definecolor{rust}{HTML}{B1451C}
+\usepackage[colorlinks=true,urlcolor=sea]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{ink}IMU / UWB \quad 跨链路时间一致性}
+\fancyhead[R]{\small\color{sea}机制与实证 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}基线 5333a69 \quad 数据、推导与可复核边界}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 9}
+\linespread{1.22}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{5pt}\setlength{\belowdisplayskip}{5pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{4pt}}
+\newcommand{\sub}[1]{\par\vspace{3pt}{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{\textbf{\color{rust}#1}}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\tr}{^\mathsf{T}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\arx}[2]{\href{https://arxiv.org/abs/#1}{#2}}
+\begin{document}\color{ink}
+\titleline{跨链路时间一致性能否抑制共同偏移？}
+\textbf{结论}\quad 有一种不等待未来观测的做法值得保留。用 IMU 传播后的测距新息，跟踪每条链路近期误差相对于全网的变化，提前调整下一包在滤波更新中的权重。在 143 条真实录制的主段，共同超差采样点占比在五个来源均下降。直接拟合有符号的共享锚点偏差却在 UTIL 上恶化。
+
+\sub{最能区分机制的三个结果}
+\textbf{一、其他链路确实有用。} 对每一笔 TDoA，刻意排除同一锚对的历史评分，只保留与它共享锚点的其他链路和全网参照。InEKF 在 UTIL 的共同超差占比从 4.62\% 降到 3.29\%，Myhal 从 5.85\% 降到 5.29\%。这是对显式记忆的干预，滤波状态本身仍使用过该锚对。
+
+\textbf{二、跨链路几何增量有严格限制。} 若任意锚点常值偏差都允许自由拟合，各锚对有同样的加权采样时间分布时，跨锚对闭合对共同位移的额外几何响应严格为零，即使载体有任意运动。不同时间采样带来例外，大小可用实测轨迹计算。
+
+\textbf{三、相对加权的收益可迁移到 ESKF。} 固定同一批输入、物理先验和鲁棒核，记录 $h>20$ cm 的采样点数。$h$ 是参考水平位置到四路候选凸包的距离，定义见第 2 页。
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+ & \multicolumn{2}{c}{20 Hz，71\,407 点}& \multicolumn{2}{c}{1 Hz，3\,570 点}\\
+更新方式 & InEKF & ESKF & InEKF & ESKF\\\midrule
+原鲁棒递推 B &3364&3094&179&173\\
+共享锚点有符号偏差 G &4232&4043&216&210\\
+按链路相对全网加权 R &2294&2096&115&115\\
+仅本链路加权 S &2169&2022&112&111\\
+逐链路协方差匹配 &2240&1922&111&96\\\bottomrule
+\end{tabular}
+\end{center}
+\key{不能据此认定新的 InEKF 独有算法。} 其他链路可以提供可靠性线索，但 S 与协方差匹配在部分指标上更强。持续高角速度的一条真实后段中，该段复核的 B、R、X 均出现严重发散。没有改变生产默认。
+
+\sub{实际取舍}
+若目标是在线定位，R 可以作为候选对照。对仅有 TWR 的系统，S 更简单。若目标是发现共同偏移，建议同时报告报警精确率、召回率和施加修正的结果。仅报告超差减少会遗漏误报和方向错误。
+
+\newpage
+\titleline{01 \quad 从原论文到可检验的因果问题}
+\href{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian（2024）}式 (25)--(38) 给出惯导传播和距离差更新的基础。沿用项目的扩展位姿、IMU 偏置和杆臂。$q=p+R\ell$ 是标签位置，$r_a(q)=\|q-a\|$。每包测量模型为
+\[
+ y_k=H_k(q_k)+\epsilon_k,\qquad H_k(q)=
+ \begin{cases}r_a(q)&\text{TWR},\\ r_b(q)-r_a(q)&\text{TDoA}.\end{cases}
+\]
+令预测新息 $e_k=y_k-H_k(\hat q_k^-)$，物理误差观测行为 $J_k$。原项目强基线 B 的标称创新方差和尺度为 2 的 Cauchy 更新为
+\[
+ S_0=J_kP^-J_k^\mathsf T+\sigma^2,\qquad
+ K=P^-J_k^\mathsf T/(S_0+e_k^2/4).
+\]
+这里 Cauchy 降权、四航向和分支评分来自本项目此前研究。新增模型只在观测误差建模和下一包权重上做干预。InEKF 与 ESKF 使用匹配的物理切空间，分别回缩并重置协方差。每次只用当前及之前的包，不延迟、不平滑、不作真值初始化。
+
+\sub{怎样分辨选路、共同修正和报警}
+用水平坐标，令 $C=\operatorname{conv}\{p_i\}$，$x$ 为真值。$h=\operatorname{dist}(x,C)=\max_{\|u\|\le1}\min_i u^\mathsf T(x-p_i)$。$h>20$ cm 时所有分支都沿同一方向偏离超过 20 cm。各方法自己的 $h$ 能随分支位置及散布变化，因此另固定 B 的整个候选组和赢家 $w$。
+
+取新递推同编号分支的位置 $m$，由上一轮最小收益准则，用
+\[
+ \delta=m-\Pi_Cm,\qquad
+ B_{\min}=2\min_i\delta^\mathsf T(x-p_i)-\|\delta\|^2 .
+\]
+$\delta$ 只由估计得到，$\|\delta\|$ 是实时风险分数。向原四路统一加 $\delta$ 不改变散布。$B_{\min}>0$ 表示四路各自的水平误差均变小。原始真值只参与事后评价。
+
+\sub{数据口径}
+主段为 5 至 30 秒前，100 Hz 惯导网格，20 Hz 评分。UTIL 79 条、STAR 17 条、UTIAS 17 条、Myhal 5 场 19 台次和 AAU 11 条。每种滤波先按录制求 RMSE，再按场次和来源平均。计数表是合并的时点数，重复时刻有相关性。全组录制在项目内曾多次使用。
+
+\sub{运行代价}
+本机选六条不同协议或来源的录制，单线程串行回放四个 InEKF 分支。编译预热后各跑三次，R 的中位耗时占原始时长的 0.36\%--2.64\%，B 为 0.36\%--2.66\%。只计内存中的递推和结果写入，未测硬件收包、最坏调度延迟或板载实时性。
+
+\newpage
+\titleline{02 \quad 不变误差把几何和时间分开}
+对时刻 0 的位姿作共同左乘，写成 $R'=QR$、$p'=c+Q(p-c)+d$、$v'=b+Q(v-b)+u$。右不变误差 $X'X^{-1}$ 对所有候选用同一组参数。若每对轨迹的去偏 IMU 输入相同，则对任意正负时间 $\tau$，
+\[
+ q'(\tau)=s(\tau)+Q\{q(\tau)-s(\tau)\}+d+\tau u,\quad
+ s(\tau)=c+\tau b+\tfrac12g\tau^2 .
+\]
+从 $\dot v'-Q\dot v=(I-Q)g$ 积分即得，杆臂随姿态一起变换。本轮几何分析只从读出时刻向过去积分，冻结各支偏置。不同分支可有各自的去偏输入。该式不跨越额外的滤波更新。
+
+\sub{不同锚对能额外提供什么}
+统一距离差方向，设 $A$ 为窗口内不重复有向边的关联矩阵，每行在两个端点取 $-1,+1$。$E$ 将每个锚对复制到所属包，$Z=EA$。考虑任意组几何响应 $Y$，可以是共同位移的观测雅可比，也可以是有限作用引起的距离差变化。对固定对角正权 $W$ 定义
+\[
+ N=E^\mathsf TWE,\qquad \bar Y=N^{-1}E^\mathsf TWY .
+\]
+当每个锚点允许任意常值偏差时，消去偏差的剩余响应精确分为
+\[
+ \boxed{\min_b\|Y-Zb\|_W^2=
+ \underbrace{\|Y-E\bar Y\|_W^2}_{\text{同链路随时间变化}}+
+ \underbrace{\min_b\|\bar Y-Ab\|_N^2}_{\text{不同锚对的额外响应}} .}
+\]
+矩阵平方范数取加权 Frobenius 范数。把 $Y-Zb$ 拆为边内偏差与边均值项，两项交叉内积因 $E^\mathsf TW(Y-E\bar Y)=0$ 消失。第二项在图的环空间内，维数为边数减 $\operatorname{rank}A$。树上它总为零。TWR 的每锚测量等同一条独立链路，取 $A=I$，同样为零。
+
+\sub{时间分布相同则几何增量消失}
+设 $Y_{ek}=A_eD(t_k)$，$D$ 是全体锚点距离的共同变化或导数。若每条边的归一化权重在时间上给出相同分布 $\mu$，则 $\bar Y_e=A_e\int D\,d\mu$，第二项严格为零。更一般地，零增量当且仅当 $\bar Y$ 的每一列属于 $A$ 的列空间。该结论允许任意轨迹、测距频率、候选数量及有限转角。
+
+\sub{有限作用也能直接检验}
+令 $D_a(t)=r_a(q'(t))-r_a(q(t))$，则每条边的有限响应恰为 $A_eD(t)$。相同分布条件下它仍落在锚点偏差的列空间。这里要求比较双方共用同一组冻结权重；若每次改位置后重新计算权重，则需重做上述分解。
+
+\newpage
+\titleline{03 \quad 真实异步采样能打破这个限制吗}
+将窗内时间按升序记作 $t_j$。令 $F_e$ 和 $F$ 分别是边 $e$ 与全窗的归一化加权时间分布函数，$D_a$ 为第 $a$ 个锚的响应行。用全窗加权均值作候选 $b$，离散分部求和与三角不等式给出
+\[
+ \min_b\|\bar Y-Ab\|_N^2\le
+ \sum_e N_{ee}\!\left(\sum_{a,j}|A_{ea}|\,|F_e(t_j)-F(t_j)|
+ \,\|D_a(t_{j+1})-D_a(t_j)\|\right)^2 .
+\]
+因此需要同时考虑采样错开程度与实际几何变化。存在很多环并不保证信息丰富。下图采用 InEKF 当前赢家、原始 IMU 反向积分、等包权和水平纯平移的两列导数。先对每个统计单元的响应平方和求比，再在协议内等权平均。
+\begin{center}\includegraphics[width=.98\linewidth]{geometry.png}\end{center}
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+1 秒过去窗 & 平均环维数 & 消偏后保留 & 其中跨边份额 & 有限位移跨边份额\\\midrule
+UTIL TDoA2 &0.98&0.0337\%&0.0696\%&0.0696\%\\
+UTIL TDoA3 &20.72&0.0237\%&8.4007\%&8.4027\%\\
+Myhal &1.00&0.0909\%&0.1745\%&0.1745\%\\\bottomrule
+\end{tabular}
+\end{center}
+有限位移用水平两轴正负 20 cm 的预测差，只评价灵敏度，未改动输入。ESKF 对应的跨边份额为 0.0694\%、8.3947\%、0.1749\%。换成冻结的 Cauchy 权重也得到相近量级。TDoA3 的 8.4\% 只占极小剩余量的一部分。
+
+\key{适用范围}\quad 这些比值度量消去不受限常值干扰后剩下的几何响应，不等于有先验滤波的实际信息比例。放宽偏差约束会牺牲位置可辨识性。用图约束预测链路噪声仍可能有用。
+
+\sub{核验与反例}
+两种滤波器、三种窗长共 14\,682 个 TDoA 窗口通过分解和上界核验。只拿额外响应做一次九参数线性修正，TDoA3 的 $B_{\min}$ 均值在一秒窗约为 $+0.31$ cm$^2$，在四秒窗约为 $-14.10$ cm$^2$。更长历史既扩大几何差异，也增加冻结偏置和线性化的误差。
+
+\newpage
+\titleline{04 \quad 有符号偏差模型为何不够}
+\sub{先验相同，只改变跨链路相关性}
+对每个锚维护独立一阶平稳过程 $\beta$。令 $\alpha=\exp(-\Delta t/T)$，初始和稳态方差为 $\lambda\sigma^2 I$，
+\[
+ \beta_k=\alpha\beta_{k-1}+\nu_k,\quad
+ \operatorname{Cov}\nu_k=(1-\alpha^2)\lambda\sigma^2I,\quad
+ y_k=H_k(q_k)+z_k^\mathsf T\beta_k+\epsilon_k .
+\]
+白噪声方差为 $(1-\lambda)\sigma^2$。G 的 TDoA 行为 $(e_b-e_a)/\sqrt2$，TWR 为单个单位向量。L 为每一无向锚对单独建模，反向时取负。G 和 L 的同链路协方差、单包边际方差完全相同。不同锚对的相关部分为
+\[
+ \lambda\sigma^2\exp(-|t_j-t_k|/T)\,z_j^\mathsf Tz_k .
+\]
+同时更新位姿、偏置、相关误差与全部交叉协方差。主检验在看结果前固定 $T=1$ 秒，$\lambda=1/4$。两种模型均用原始包做递推；跨不同边的内积可正可负。TWR 两者相同。
+
+\sub{按协议分开看}
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+InEKF 水平 RMSE (mm)&原 B &独立 L &共享 G & $T=0.2$ s & $T=5$ s\\\midrule
+UTIL TDoA2&92.63&104.53&100.79&98.91&99.19\\
+UTIL TDoA3&87.01&94.35&100.55&96.98&99.42\\
+Myhal&122.30&125.54&117.94&117.31&121.60\\
+STAR&130.67&130.60&130.60&129.81&133.81\\
+UTIAS&73.07&72.71&72.71&73.05&73.25\\
+AAU&204.19&194.91&194.91&201.99&183.49\\\bottomrule
+\end{tabular}
+\end{center}
+后两列只改变 G 的记忆时间。共享符号在 TDoA2、Myhal 比逐边模型好，在 TDoA3 却更差。保留相同单包方差不保证相同的时间累积信息。G 将慢变残差的一部分分给无线偏差，可能同时弱化了真实位移修正。
+
+\sub{应当放弃哪一项假设}
+把 $\lambda$ 改成 $1/16$ 和 $1/2$，主段 InEKF 共同超差各为 4\,023 和 4\,170 个，均多于 B 的 3\,364 个。单一有符号过程难以概括所有场地。后续转向预测误差尺度，保留原始测距方向。该选择属于见到上述结果后的追加检验。
+
+\sub{从已有工作能排除什么}
+\href{https://digitalcommons.njit.edu/fac_pubs/16495/}{分离偏差滤波}、\href{https://pmc.ncbi.nlm.nih.gov/articles/PMC8659580/}{UWB 惯导 NLOS 因子估计}都已有研究。对比 G 与 L 只用于检验不同锚对之间的符号联系。它不能证明真实偏差一定满足平稳模型，也未复现这些工作的全部估计器。
+
+\newpage
+\titleline{05 \quad 实时更新规则与强对照}
+对每个候选，当前包先用历史确定权重，再将本包新息记入历史。时间按 100 Hz 网格；同一格按已有顺序逐包处理。以标称方差标准化，令
+\[
+ u_j=e_j^2/(J_jP^-_jJ_j^\mathsf T+\sigma^2),\quad
+ s_j=\frac{4u_j}{4+u_j}-1\in[-1,3).
+\]
+$s_j$ 是分支损失 $\tfrac12\log S+2\log(1+e^2/(4S))$ 对 $\log S$ 的负导数的两倍。该式给出有界统计量，下一步调节的是测量方差项。对历史集合 $A$ 取
+\[
+ m_A=\frac{\sum_{j<k,\ j\in A}\exp(-(t_k-t_j)/T)s_j}
+ {1+\sum_{j<k,\ j\in A}\exp(-(t_k-t_j)/T)} .
+\]
+分子和分母中的和可分别递推。记全网为 $O$、当前无向链路为 $e$、端点集合为 $a,b$。对 R，
+\[
+ \boxed{d_k=m_e-m_O,\quad
+ S_k=J_kP^-J_k^\mathsf T+\sigma^2\exp(d_k),\quad
+ K_k=P^-J_k^\mathsf T/(S_k+e_k^2/4).}
+\]
+当前包另用 $S_k$ 计算分支代价。无需未来数据、滑窗优化或新增偏差状态。权重跟随每个分支自己的 IMU 预测误差，模型可能把惯导误差也当成链路不可靠。
+
+\sub{究竟是哪部分起作用}
+\begin{center}\small
+\begin{tabular}{llrr}\toprule
+规则 & 对数方差变化或控制方式 & InEKF 超差 & ESKF 超差\\\midrule
+B & 不变 &3364&3094\\
+U & $m_O$ &3080&2873\\
+S & $m_e$ &2169&2022\\
+R & $m_e-m_O$ &2294&2096\\
+H & $(m_a+m_b)/2-m_O$ &2563&2293\\
+X & 端点和全网均先去掉当前锚对 &2788&2568\\
+对照 & 固定标准差乘 0.7 &2683&2625\\
+对照 & 逐链路新息协方差匹配 &2240&1922\\\bottomrule
+\end{tabular}
+\end{center}
+{\small TWR 的 H 等于 R、X 等于 B。协方差匹配用相同遗忘时间，对 $e_j^2-J_jP^-_jJ_j^\mathsf T$ 作链路均值并限制在 $\sigma^2[\exp(-1),\exp(3)]$。R 没有在所有对照中胜出。}
+
+\sub{隔离包频率的影响}
+记 $n_A$ 为历史权重之和，$f_A=n_A/(1+n_A)$，$\bar s_A$ 为未加先验的历史均值。则 $d_k=f_e(\bar s_e-\bar s_O)+(f_e-f_O)\bar s_O$。无历史时相应均值取零。第一项是相对异常，第二项即便各链路评分相同也可能出现。
+
+\newpage
+\titleline{06 \quad 共同偏移减少，哪些结论能迁移}
+\begin{center}\includegraphics[width=.99\linewidth]{paired.png}\end{center}
+{\small R 减去同一递推的 B。区间按统计单元在来源内配对重抽样一万次，未作多重比较校正。Myhal 仅五场。两种滤波器并非使用完全相同的候选位置。}
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+InEKF & RMSE 变化 (mm)& 改善单元 & 原超差 & R 超差 & 联合达标率变化\\\midrule
+UTIL&$-9.93$&68/79&4.62\%&2.38\%&$+3.07$ 点\\
+STAR&$-12.23$&17/17&6.36\%&6.03\%&$+1.45$ 点\\
+UTIAS&$-3.82$&14/17&0.56\%&0.02\%&$+0.69$ 点\\
+Myhal&$-0.14$&4/5&5.85\%&5.18\%&$+0.99$ 点\\
+AAU&$-16.74$&10/11&7.14\%&6.12\%&$+8.00$ 点\\\bottomrule
+\end{tabular}
+\end{center}
+联合达标要求水平误差不超过 20 cm 且航向误差不超过 $15^\circ$。R 在 113/129 个 InEKF 单元和 107/129 个 ESKF 单元降低 RMSE。Myhal 的 InEKF 变化区间为 $[-1.78,2.13]$ mm，不能认定稳定改善。STAR 将共同超差门槛改成 30 cm 后，比例反从 2.39\% 升至 3.49\%。ESKF 在 Myhal 的联合达标率也下降了 1.32 个百分点。
+
+\sub{真正来自其他链路的线索}
+X 在 TDoA2、TDoA3、Myhal 的 InEKF 共同超差占比分别降低 1.62、1.01、0.56 个百分点。去掉直接同锚对历史仍有效。R 加入全网参照后仍未稳定胜过 S。将 R 精确拆成链路与全网的均值差项和伪计数造成的采样率项，各自单独运行，前者剩 2\,299 点，后者剩 3\,357 点。主效应来自过去新息的相对差异。
+
+只改 R 记忆为 0.2 秒、5 秒，分别剩 2\,251、2\,775 点。没有按数据来源选择最优参数。未经新数据复核，不据此推荐统一的最优时长。
+
+\newpage
+\titleline{07 \quad 报警、修正方向和不变性分别验证}
+\begin{center}\includegraphics[width=.98\linewidth]{alarm.png}\end{center}
+{\small InEKF 主段，固定 B 候选。由 R 的同编号分支得到 $\delta$，以 $\|\delta\|>5$ cm 为说明性报警条件。方向正确表示沿该方向走足够小的一步能让全路改善。实际受益要求走完整步之后四路都更好。}
+
+\sub{识别能力仍有缺口}
+报警 2\,568 点，命中 993 个共同超差点，精确率 38.7\%，召回率 29.5\%。但有 2\,081 个报警点能让四路同时变好，包括原本未超过 20 cm 的情况。仅报警时修正，原 3\,364 个超差点变成 2\,721 个。每次都按投影修正剩 2\,402 个；直接运行 R 剩 2\,294 个。三者不可混用。
+
+按分数排序，UTIL 的 ROC AUC 为 .887，优于位置散布的 .574。STAR 和 Myhal 只有 .675 和 .679，低于分支过去一秒平均鲁棒新息代价的 .748 和 .752。用同一份 B 新息，预测下一包有界分数时，控制全网和同锚对历史后再加 X 线索，留出来源均方误差在两种 UTIL 协议只降低 0.17\%、0.08\%，Myhal 反升 0.09\%。这项检验不支持强而普遍的额外预测能力。
+
+\sub{交叉交换链路权重}
+若同一物理切空间换坐标 $T$，则 $J'=JT^{-1}, P'=TPT^\mathsf T$，$JPJ^\mathsf T$ 和 $s_j$ 不变。只要有限轨迹相同，整条权重序列都相同。右不变坐标能精确运输共同作用，逐路加性实现使用相同物理变换也能复现。
+
+按同时间、同航向编号，将两套 R 的对数权重整段互换，保留接收方的状态、协方差和新息递推。InEKF 共同超差从 2\,294 变为 2\,241，ESKF 从 2\,096 变为 2\,104。两者平均收益并不要求 InEKF 独有的权重。有限轨迹仍会因回缩和重置不同而产生差别。
+
+\sub{修正与识别的区别}
+原先 3\,364 个共同超差点中，有 3\,023 个得到非零共同平移，2\,411 个因此四路都改善。报警阈值提高会舍弃一部分幅度很小但有效的修正。因此没有用报警直接控制在线递推。
+
+\newpage
+\titleline{08 \quad 后段验证暴露了什么}
+不重启地延长至 60 秒，沿用 R 的 1 秒记忆和原始前缀。136 条录制可用，排除 5 条 STAR、2 条 UTIAS 时长不足者。AAU 后段此前已评估，其他来源也不能视为独立新环境。下表给出 30--60 秒 InEKF 的来源均值。
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+ & B 超差 & R 超差 & B 的 RMSE (m)& R 的 RMSE (m)\\\midrule
+UTIL & 5.08\%&3.03\%&0.091&0.081\\
+STAR & 9.56\%&7.40\%&0.128&0.113\\
+UTIAS & 2.97\%&1.90\%&0.091&0.083\\
+AAU & 2.26\%&1.65\%&0.110&0.104\\
+Myhal &8.72\%&8.13\%&27.453&27.088\\\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\includegraphics[width=.98\linewidth]{breakdown.png}\end{center}
+\key{保留了 Myhal 2-3 Dogman 的严重失败。} 这条录制后段 B、R 的水平 RMSE 分别为 410.13、404.69 m。41 秒附近陀螺模长达 16.13 rad/s，多个原始轴读数靠近 $\pm10$，100 ms 角增量与参考的偏差增大。没有据此断定硬件饱和。每秒仍有约 400 包。R 在第 43 秒的共同偏移中位数为 0.96 m，第 50 秒约 198 m。远处看各锚方向趋同，TDoA 的位置导数减小，局部加权难以拉回。右图为以 IMU 原点近似标签的诊断，阴影标出 40--48 秒。
+
+\sub{创新边界}
+{\small \arx{1410.1465}{群仿射传播}、\arx{1509.02380}{TDoA 投影}、\href{https://www.mdpi.com/1424-8220/26/16/5215}{逐锚置信加权}、\href{https://doi.org/10.1002/jae.1279}{得分驱动尺度建模}已有先例。可继续核查的是异步采样增量界，以及固定候选、排除同链路历史、跨滤波器交换权重的归因结果。尚未确认首创。下一步应检验哪些跨链路矛盾可在局部线性化失效前提供独立位置约束。}
+\end{document}
