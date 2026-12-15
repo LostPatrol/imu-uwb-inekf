@@ -1,0 +1,259 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=20mm,right=20mm,top=21mm,bottom=21mm,headheight=16pt]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\definecolor{ink}{HTML}{153549}
+\definecolor{sea}{HTML}{007769}
+\definecolor{rust}{HTML}{B1451C}
+\usepackage[colorlinks=true,urlcolor=sea]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{ink}IMU / UWB \quad 主动对准与自然失测}
+\fancyhead[R]{\small\color{sea}技术评估 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究基线 0c86c8b \quad 实测回放与方向信息检验}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 8}
+\linespread{1.29}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{5pt}\setlength{\belowdisplayskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{4pt}}
+\newcommand{\sub}[1]{\par\vspace{3pt}{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{\textbf{\color{rust}#1}}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\tr}{^\mathsf{T}}
+\newcommand{\E}{\operatorname{Exp}}
+\newcommand{\arx}[2]{\href{https://arxiv.org/abs/#1}{#2}}
+\begin{document}\color{ink}
+
+\titleline{有测距包时，哪些定位歧义仍无法消除？}
+\key{实测发现}\quad INSANE 过渡 3 中，13.50 秒内连续 48 笔有效距离都来自同一个锚点，接着 12.50 秒没有有效测距。从第一笔算到下一包到达前，约 26 秒没有新的无线信息可以区分整条轨迹绕该锚点的水平旋转。速度和转动可以改变其余方向的信息，却无法单独打破这一对称性。
+
+\sub{原问题中有两种“收益反号”}
+上轮仿真比较了同一机动与悬停的终点误差。本轮只用实际记录。没有找到同一起点、后续任务、环境和先验下随机分配这两种动作的试验，\key{不能由观测记录判断机动是否导致终点收益反号}。
+
+这里能复现的是另一个现象。在相同单锚测距、均值、协方差与增益下，切换有限校正会让旋转方向的条件信息变化反号。按生成更新前状态的方法分组，占比为 26.4\% 和 30.7\%。一个带二次项的局部公式可以解释符号。它依赖已经收到的残差，不能据此宣称能在动作前选路。
+
+\sub{不变滤波能提供什么}
+右不变坐标把上述旋转及其平移、速度项写成易于运输的方向。沿用更新前的右不变误差坐标协方差，无需在每包上额外识别弱方向，即可保留这项信息约束。把同一运输写回物理坐标并配加性均值，也能满足约束。完整指数重置一般不具备这条性质。
+
+\begin{center}\small
+\begin{tabular}{lrrr}
+\toprule
+四分支、自然开头 & UTIL 79 条 & STAR-loc 17 条 & 联合预算超限分支\\
+\midrule
+ESKF，匹配重置 EE &78.09\%&67.81\%&384/384\\
+InEKF，完整重置 GG &75.85\%&69.31\%&384/384\\
+右不变坐标无重置 GN &71.11\%&63.56\%&0/384\\
+GG 加最小协方差投影 GP &75.62\%&69.57\%&0/384\\
+\bottomrule
+\end{tabular}
+\end{center}
+前两列为水平误差 $\le20$ cm 且航向误差 $\le15^\circ$ 的时间占比，按录制等权。最后一列统计分支是否曾在发布时超过第 4 页上限，四个分支共享输入。
+
+\key{研究判断}\quad 可以保留“部分失测的可辨方向及重置诊断”这一理论问题。数据不支持把它直接写成优于 ESKF 的机动策略或精度改进。
+
+\sub{主动对准的可执行判断}
+若下游实际只能看到同一锚点，先判断进入该段时还有多大的整轨旋转歧义，再看终点到锚点的水平距离。第 2 页给出进入该段以前必须达到的必要条件。若该段下游另有绝对方向信息，必须重新计算。
+
+\newpage
+\titleline{01 \quad 从原论文到部分失测}
+沿用 \href{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian（2024）}式 (25)--(32) 的扩展位姿和有偏惯导。$R$ 从机体到世界，$p$ 是 IMU 原点，$v=\dot p$，$z$ 为单位竖直轴。比较轨迹时两者使用同一 IMU 输入和相同偏置历史。
+\[
+ \dot R=R\sk{\omega_m-b_g},\qquad
+ \dot v=g+R(f_m-b_a),\qquad q=p+R\ell .
+\]
+原式 (33)--(38) 以位置作距离差。这里显式写出标签杆臂 $\ell$，令
+\[
+ h_a(q)=\|q-a\|,\quad h_{ba}=h_b-h_a,\quad
+ H=u\tr[-\sk{R\ell}\;\;0\;\;I\;\;0\;\;0],\quad u=\nabla_q h .
+\]
+取实测减预测，物理误差按世界左乘小转角、速度、位置和两种机体系偏置排列。取 $\ell=0$ 即原距离差几何。后续还使用单程几何距离对应的双向测距（TWR）。
+
+\sub{命题一 \quad 一族有限角度下完全相同的输入输出}
+取 $B=\E(\psi\sk z)$ 与水平匀速中心 $c(t)=c_0+t w$，定义
+\[
+ R'=BR,\quad v'=Bv+(I-B)w,\quad
+ p'=Bp+(I-B)c(t),\quad q'=c(t)+B(q-c(t)).
+\]
+因 $Bg=g$，$\ddot c=0$，直接求导可得相同动力学。令 $\Pi$ 取水平分量。对每次 TWR，距离平方中唯一随角度变化的项为
+\[
+ -2\{\Pi(a-c)\}\tr B_{2}\Pi(q-c).
+\]
+这是正弦与余弦之和，其振幅为 $2\|\Pi(a-c)\|\,\|\Pi(q-c)\|$。因此这族变换对所有角度保留该笔距离，\key{当且仅当}锚点或标签的水平投影落在中心。每笔可来自不同条件。两条距离分别保持足以保持距离差，未断言对差分也必要。
+
+\sub{对失测终点的含义}
+单个固定锚点时可始终取 $c=a$。设 $\rho_T=\|\Pi(p_T-a)\|$，则终点水平分离为 $2\rho_T|\sin(\psi/2)|$。这给出既有旋转歧义怎样传到未来位置，也说明靠近锚点能缩小其位置影响。先前多锚观测或其他先验仍能限制 $\psi$。此式没有给出实际误差的正下界。
+
+\sub{对准需要提前到什么时候}
+若入段时与先验及历史数据相容的状态包含整个 $[-\alpha,\alpha]$ 旋转族，下游只见该锚或无包，所有候选共用输入，终点候选至少覆盖一段圆弧。任何单点输出在此弧上的最小最坏误差为
+\[
+ r_*=\rho_T\sin\!\big(\min(\alpha,\pi/2)\big),\qquad 0\le\alpha\le\pi .
+\]
+短弧的端点间距给出两倍下界，弦中点对整段达到该界。长弧包含一对对径点，圆心达到下界。因此若要求最坏水平误差 $\le\varepsilon<\rho_T$，须在失去其他锚点前把半宽压到 $\arcsin(\varepsilon/\rho_T)$ 以内。此处排除外部已知航向、绝对控制输入和其他可区分旋转族的约束。
+
+\newpage
+\titleline{02 \quad 单包信息变化为何会反号}
+考虑绕锚点旋转的物理切向量
+\[
+ n=(z,\;z\times v,\;z\times(p-a),\;0,\;0)\tr .
+\]
+此处各块按列堆叠。杆臂项补足 $z\times(q-a)$，所以 $Hn=0$。令 $P$ 为 15 维更新前协方差，$C^{-1}=P^{-1}+H\tr H/r$，$r$ 为实际采用的标量观测方差。则 $n\tr C^{-1}n=n\tr P^{-1}n$。这是沿一条指定联合变化的条件信息，不能替换成航向边缘方差的倒数。
+
+\sub{同一物理增量，不同有限校正}
+设增量为 $(\phi,d_v,d_p,\dots)$，$M=\sk\phi$，$J=\int_0^1\exp(sM)\,ds$。姿态都左乘 $\exp M$，偏置加性更新。对 $y=v,p$ 有
+\[
+\begin{array}{c|ccc}
+ &y^+-y&L_{yy}&L_{y\theta}\\ \hline
+ {\rm E}&d_y&I&0\\
+ {\rm G}&Jd_y&J&\partial_\phi(Jd_y)\\
+ {\rm N}&\Delta y&I&-\sk{\Delta y}
+\end{array}
+\]
+$L$ 把校正后协方差写到新均值的物理切空间。E、G 的姿态块为 $J$；N 的姿态块为 $I$，均值差 $\Delta y$ 取自 E 或 G。N 保留右不变坐标协方差，换回物理坐标仍有交叉项，不能在物理坐标直接令 $L=I$。
+
+\sub{命题二 \quad 精确变化式与可计算近似}
+取 $P^+=LCL\tr$，$n^+=n(x^+)$，$d=L^{-1}n^+-n$。在 $L$ 可逆处，
+\[
+ \boxed{\Delta s=(n^+)\tr(P^+)^{-1}n^+-n\tr P^{-1}n
+      =2d\tr C^{-1}n+d\tr C^{-1}d .}
+\]
+N 满足 $Ln=n^+$，因而 $\Delta s=0$。将 $J$ 展至一阶，$\partial_\phi(Jd_y)=-\sk{d_y}/2+O(\|\phi\|\|d_y\|)$，得到
+\[
+ d_\theta^{(1)}=-M z/2,\qquad
+ d_{y,E}^{(1)}=z\times d_y,\qquad
+ d_{y,G}^{(1)}=(z\times d_y-Mn_y)/2 .
+\]
+G 多出依赖速度或旋转半径的项。以 $d^{(1)}$ 代入框内两项可判断符号，未包含 $d$ 的全部二阶展开。即使残差没变，两个内积也可异号。
+
+\newpage
+\titleline{03 \quad 多锚期的信息上限与最小修正}
+用统一的七列方向描述绕初始位置 $o$ 的竖直旋转、三维平移与三维速度平移，时间从初始化结束算起。省略偏置的全零行，
+\[
+ N_t=\begin{bmatrix}
+ z&0&0\\ z\times v&0&I\\z\times(p-o)&I&tI
+ \end{bmatrix},\quad
+ B_k=N_0\tr P_0^{-1}N_0+\sum_{i\le k} (H_iN_i^-)\tr (H_iN_i^-)/r_i .
+\]
+$B_k$ 用实际逐包线性化点和降权方差，反映该分支获得的局部精度。多锚时测距会增加 $B_k$，首列与平移、速度列一般不正交。
+
+\sub{命题三 \quad 保持七列时的递推不等式}
+惯导满足 $F_iN_{i-1}^+=N_i^-$。这是重力方向旋转、平移和匀速平移作用于动力学的微分形式。$P^-=FP^+F\tr+Q$，$Q\succeq0$，$F$ 可逆，所以预测使 $N\tr P^{-1}N$ 不增。测量在当前切空间恰增加上式中的一项。若 $L_iN_i^-=N_i^+$，由归纳得
+\[
+ S_k=N_k\tr P_k^{-1}N_k\preceq B_k
+ \quad\Longleftrightarrow\quad P_k\succeq N_k B_k^{-1}N_k\tr .
+\]
+N 运输对全部七列成立。继续无测量传播，任一未来位置线性映射 $D$ 有 $P_{p,T}\succeq DN_kB_k^{-1}N_k\tr D\tr$，其中 $D$ 包括状态转移。约束只适用于这组局部方向；未证明真实误差覆盖率。E、G 超过它也可能源于重置对切向量的重新定义。
+
+\sub{改动 \quad 仅在发布时投影越界方向}
+令 $A=\operatorname{chol}(B)^{-1}$（下三角），$ASA\tr=U\operatorname{diag}(\lambda)U\tr$。在物理坐标保持均值不变，求 $X\succeq NB^{-1}N\tr$ 使 $\mathrm{KL}(\mathcal N(0,X)\Vert\mathcal N(0,P))$ 最小，得
+\[
+ X=P+NA\tr U\operatorname{diag}\big((1-1/\lambda)_+\big)U\tr A N\tr .
+\]
+以 $P$ 白化，目标为特征值的 $x-\log x-1$ 之和的一半。约束矩阵的非零谱等于 $\lambda$。在其特征基中去掉非对角保持可行且不会降低行列式，故逐项取 $\max(1,\lambda)$。E 重置精确保留六个平移和速度列，$S-B$ 在此六维子空间非正，故 EP 每次至多修正一维。GG 无此保证。
+
+\newpage
+\titleline{04 \quad 真实断测与旋转方向的信息缺口}
+\href{https://doi.org/10.1177/02783649241227245}{INSANE} 的三条室内外过渡共有 40 个相邻有效帧间隔 $\ge1.05$ 秒的缺口。35 个有参考覆盖，33 个已完成首次初始化。1、2 参与几何标定，3 号未参与。过渡 3 有 15 个缺口，11 个有参考，10 个可比较。只有下表两次在之前 5 秒见过全部三锚。误差为水平米数，按 GG 四分支累计评分赢家计算。
+\begin{center}\small
+\begin{tabular}{rrrrrr}
+\toprule
+起点 / s & 间隔 / s & 前 5 秒距离数 & 断测前 & 下一包前 & 恢复后重启的断测前\\
+\midrule
+59.76 & 5.70 & 47 & 5.77 & 15.21 & 5.68\\
+130.06 & 1.40 & 29 & 1.51 & 2.23 & 2.40\\
+\bottomrule
+\end{tabular}
+\end{center}
+首次 0.6 秒三锚拟合的高度为 9.62 m。另取每次三锚覆盖恢复时重启，10 个缺口中四种方法最小的断测前误差仍有 1.74 m。因而不把绝对终点误差归为失测新增漂移。
+
+\begin{center}\includegraphics[width=.94\linewidth]{tail.png}\end{center}
+\small
+133.76--147.25 秒仅见锚点 1，下一包在 159.76 秒。图下为四分支逐包中位数，纵轴靠近零时线性、其余用对数刻度，GN、EN 重合。该段含断测时参考相邻位置跳变小于 4.84 mm，整条记录在 101.31 秒附近有约 0.80 m 跳变。参考来自组合轨迹，杆臂按既有标定取零。
+\normalsize
+
+\key{用真实终点求入段条件}\quad 终点参考水平半径 8.68 m，旋转分歧每度约 15.15 cm。取项目已有水平误差线 20 cm 作最坏误差容限，第 2 页条件给出旋转族半宽不得超过 $1.32^\circ$。这一数字只反映实测几何对应的要求，未估计实际半宽，也不能把滤波器的航向标准差直接代入。
+
+\newpage
+\titleline{05 \quad 用同一笔真实更新检验符号}
+对过渡 3 的三锚覆盖恢复段，先执行正常传播、逐包测距更新。恢复段内有参考时段的 161 个单锚帧各有四路状态。每个状态固定 $P,C,n$、残差和校正增量，同时算 E 与 G 的单次更新，只有本分支规定的更新进入后续。以 $s=n\tr P^{-1}n$ 归一化。样本共享轨迹与观测，不能看作独立试验。
+
+\sub{相同输入下，哪一种重置更改变条件信息}
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+状态来源 & 数量 & 两种符号相反 & $|\Delta s_G|<|\Delta s_E|$ & 一阶 E / G & 保留两项 E / G\\
+\midrule
+EE &644&26.4\%&63.4\%&90.5 / 92.1&100 / 99.8\\
+GG &644&30.7\%&63.5\%&84.0 / 91.3&100 / 99.8\\
+\bottomrule
+\end{tabular}
+\end{center}
+后两列为符号符合率（\%），剔除绝对相对变化 $\le10^{-8}$ 的近零目标，仅 EE 来源的 E 目标剔除 1 个。精确式与实际递推核对，最大归一化差 $8.88\times10^{-10}$。有些大校正已处于发散状态，保留两项判断符号虽准，G 的归一化幅值平均绝对误差仍达 0.30、0.32。不能把它当成误差大小预测器。
+
+\sub{连续 48 笔同一锚点，实际递推会怎样}
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+方法 & 信息增加 / 减少 & 相对变化绝对值中位数 & 首末比最小 & 首末比最大\\
+\midrule
+EE &129 / 63&4.51\% &0.776&1.164\\
+GG &133 / 59&6.39\% &0.725&1.187\\
+GN &0 / 0& $<10^{-10}$\%&0.398&0.453\\
+EN &0 / 0& $<10^{-10}$\%&0.398&0.453\\
+\bottomrule
+\end{tabular}
+\end{center}
+增减按相对变化超过 $10^{-6}$ 计，四分支共 192 次。首末比为末包后除以首包前，包含 IMU 过程噪声，不能用各更新倍率简单连乘。$|Hn|$ 最大 $8.89\times10^{-16}$ 以内。GN、EN 在该段的逐包变化绝对值均小于 $2\times10^{-14}$。
+
+\key{边界}\quad 该段在真实失测前已经偏离参考约 21--23 m。完整 161 帧中 EN 的 644 个分支更新有 3 个无法可靠求逆，另 11 个相对变化超过 $10^{-6}$，符合数值病态风险。GN 全部小于 $3\times10^{-13}$。这一实验只核验更新结构。
+
+\newpage
+\titleline{06 \quad 连续测距下能否换来定位收益}
+\href{https://learnsyslab.github.io/util-uwb-dataset/}{UTIL} 全部 79 次飞行取自然前 30 秒，TDoA2 取相邻环，TDoA3 取全部。
+\arx{2309.05518}{STAR-loc} 22 条扣除 5 条标定，保留 17 条，仅用标签 1。0.6 秒静态拟合标签位置，用加计估倾角，速度和剩余偏置初值为零。起步不保证静止。航向中心 $0,90,180,270^\circ$，每支标准差 0.55 rad。按累计降权创新代价最小的分支输出。未人工改造航向、路径或包时序。
+
+\begin{center}\includegraphics[width=.96\linewidth]{startup.png}\end{center}
+
+\begin{center}\small
+\begin{tabular}{lrrrcrrr}
+\toprule
+ &\multicolumn{3}{c}{UTIL}& &\multicolumn{3}{c}{STAR-loc}\\
+方法 & 水平 / cm & 航向 / 度 & $J$ / \% && 水平 / cm & 航向 / 度 & $J$ / \%\\
+\midrule
+EE&10.12&21.26&78.09&&14.82&24.46&67.81\\
+GG&10.12&20.41&75.85&&15.24&24.40&69.31\\
+EN&10.12&21.26&71.00&&15.07&27.79&62.47\\
+GN&10.12&21.53&71.11&&15.05&27.33&63.56\\
+EP&10.14&21.73&76.88&&14.83&24.44&66.55\\
+GP&10.12&20.68&75.62&&15.22&24.25&69.57\\
+\bottomrule
+\end{tabular}
+\end{center}
+$J$ 为第 1 页联合占比。误差为各录制有效时刻 RMSE 再平均，区间 $[5,30)$ 秒，20 Hz，最少 478/500 点。左图是 $\lambda_{\max}(ASA\tr)$ 各分支跨时峰值的分布。EE、GG 超限时点仅占 7.82\%、5.11\%。消去平移与速度后只比较航向，曾越界的分支分别降至 10 和 4 个。
+
+EP 共改 10\,730 次，最大秩 1。GP 共改 7\,960 次，最大秩 5。两者均通过发布时预算检查。逐次去掉一个布局或装配，GN 相对 GG 的 $J$ 增量在 UTIL 为 $[-5.51,-3.90]$ 个百分点，在 STAR-loc 为 $[-7.97,-3.58]$ 个百分点。保持信息约束未换来净精度提升。
+
+\newpage
+\titleline{07 \quad 真实快慢轨迹能说明什么}
+STAR-loc 的 s3 同时有普通与快速的 loop-2d，均未参与标定。取初始化结束到 30 秒的两条实测轨迹。起点相距 0.358 m，按共同水平路程 12.95 m 等弧长取 300 点，不配准的位置差 RMS 为 0.262 m。另两组普通环线参与了标定，因此未用于性能对比。
+
+\begin{center}\includegraphics[width=.99\linewidth]{pair.png}\end{center}
+中图按参考标签轨迹计算
+$\mathcal I=\min_{\alpha,\beta}\sum_i
+ [u_i\tr(z\times(q_i-q_0)+\alpha+t_i\beta)]^2/\sigma_i^2$。
+它消去了任意初始平移、速度差，固定其他误差且假设测距独立，仅用于事后解释。若标签水平轨迹匀速直线，$\mathcal I=0$。到 5 秒，普通与快速分别为 44、180；首次走满 1 米时分别为 650、631。选择同时间或同路程会改变解释。
+
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+ & 普通首次达标 / s & 快速首次达标 / s & 普通 $J$ & 快速 $J$\\
+\midrule
+EE &4.10&4.95&79.8\%&84.6\%\\
+GG &8.85&6.80&85.2\%&85.2\%\\
+GN &9.25&8.05&82.2\%&81.6\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+首次达标取 41 个连续有效且达标采样点的末时刻。普通 EE 在 4.10 秒达标，5 秒已切换到另一分支，航向错 41.3 度。可见首次达标早不保证稳定，单对快慢记录更不能证明动作因果效果。
+
+\sub{优先权与下一步}
+\arx{1510.06263}{Barrau 与 Bonnabel}、\arx{1903.05384}{Brossard 等}已有对称方向与一致性理论，\arx{2507.04568}{Ge 等}已指出重置可能混入可观方向的信息，\arx{2107.14326}{Goudar 等}已讨论 UWB 惯导可观测条件。本轮值得继续核查的是有限重置变化式、部分约束下的七列上限及加性重置的秩一结论。尚未确立首创性。要检验主动机动，应在实际反复经过覆盖边缘的任务中配对记录入段状态、可执行动作和出段误差。现有证据不足以改变默认算法。
+\end{document}
