@@ -1,0 +1,207 @@
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+\usepackage[margin=21mm,top=23mm,bottom=23mm,headheight=16pt]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\definecolor{ink}{HTML}{17374C}
+\definecolor{sea}{HTML}{007973}
+\definecolor{rust}{HTML}{A3411B}
+\usepackage[colorlinks=true,urlcolor=sea]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{ink}单标签 UWB / IMU \quad 不变滤波研究}
+\fancyhead[R]{\small\color{sea}理论与实测核验 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}首轮证伪 \quad 24 条开发录制 \quad 研究基线 650449d}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 6}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{5pt}\setlength{\belowdisplayskip}{5pt}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par\vspace{4pt}{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{\textbf{\color{rust}#1}}
+\newcommand{\E}{\operatorname{Exp}}
+\newcommand{\R}{\mathbb R}
+\newcommand{\SO}{\mathrm{SO}(3)}
+\newcommand{\ad}{\operatorname{ad}}
+\newcommand{\dd}{\mathrm d}
+\newcommand{\degx}{^{\circ}}
+\newcommand{\bref}[2]{\href{https://arxiv.org/abs/#1}{#2}}
+\begin{document}\color{ink}
+\titleline{陀螺仪零偏的几何限制能解释真实漂移吗？}
+\key{结论}\quad 一般三维含常值未知陀螺仪零偏的传播存在严格的表示限制。对这批数据，更直接的失败原因是把运动当静止、短窗内多个零偏给出相近的无线代价。没有找到必须改变滤波几何才能解决的失败。暂不以性能优势推进 FUSION 方法稿。
+
+\sub{一组能分开三个问题的观测}
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+UTIL 的 16 条录制 & 观测量 & 可以支持的解释\\\midrule
+换零偏，开环 15 秒 & 姿态变化中位 $10.816\degx$ & 零偏中心有影响\\
+同一次替换 & 一阶姿态余项中位 $0.0057\degx$ & 大部分角变化可线性预测\\
+固定历史中心，后续融合 & TG 比 ESKF 终姿更准 7/16 & 无稳定的跨记录优势\\
+TG 相对 TFG & 终姿误差之差绝对值中位 $0.034\degx$ & 专属耦合效应小\\
+\bottomrule
+\end{tabular}
+\end{center}
+第一、二行比较相同输入下两次积分。它们不等于真实误差，更不等于每次 EKF 协方差传播的误差。末两行比较后 10 秒递推，终姿采用完整三维旋转距离。
+
+\sub{样本、时钟与反事实}
+每条录制只取一次传感器共同时间中点。UTIL 用四布局、试次 2 和 5、TDoA2 和 3，多轨取首条。ISAS Walk2/3 是绝对距离，Delft 六条是 TWR，沿用旧实验固定的时间和测距校准。Delft 只评分位置。ISAS 使用独立 Walk1 外参及时差的 VIVE 参考，UTIL 使用原动捕参考。没有直接测得的陀螺仪偏置真值。
+
+\begin{center}
+\begin{tabular}{@{}p{28mm}p{126mm}@{}}
+\toprule
+时间段 & 允许的信息与用途\\\midrule
+$[-1.5,0)$ 秒 & 旧静止门限取均值。对照用零向量，或额外历史资料。ISAS 取 Walk1，其他取录制开头同规则。\\
+$[0,5]$ 秒 & 只根据传感器做四起点全姿态拟合。零偏固定三组或联合估计。\\
+$(5,15]$ 秒 & 冻结前段零偏预测相对转动。另以共同导航初态、四种零偏中心执行递推。评估点不参与前段拟合。\\
+\bottomrule
+\end{tabular}
+\end{center}
+所有场地均已用于前期开发。一次录制内多个估计不能增加独立样本数。位置按 IMU 原点三维距离计。开放积分是诊断，未观测真实无线中断。分场地报告，不外推总体成功率。
+\sub{与原论文的关系}
+Oursland 与 Mehrabian（2024）的单标签 TDoA 几何保留为 $q=p+R\ell$ 和 $\|q-a_B\|-\|q-a_A\|$。所有组采用一致物理导数，加入同样的 IMU 偏置。原作者实现不参与排名。本报告没有提出或部署新滤波器。
+
+\newpage
+\titleline{01 \quad 连续时间的障碍与正例}
+以体到世界旋转 $R$ 表示姿态，$[u]_\times v=u\times v$。忽略噪声和地球转动，体轴零偏 $b,b_a$ 恒定，输入为实测角速率和比力。
+\[
+ \dot R=R[\omega-b]_\times,\quad \dot v=g+R(a-b_a),\quad \dot p=v.
+\]
+令 $\eta=R\hat R^\top$，传播时 $\beta=\hat R(b-\hat b)$，有
+\[
+ \dot\eta=-\eta[\beta]_\times,\qquad
+ \dot\beta=[\hat R(\omega-\hat b)]_\times\beta .
+\]
+换坐标能移动状态依赖。只看第一式不能宣称整个系统自治。
+
+\sub{命题 A \quad 有限维群仿射传播的必要条件失效}
+要求原始输入不依赖未知状态，输入和偏置各自覆盖开集。考虑有限维连通李群上的光滑群仿射向量场族。允许在共同不变子流形上，经固定光滑满射投影得到物理运动，且每个场与物理场投影相关。光滑不变嵌入是其中一例。
+
+在 $(R,b)$ 上写 $X_u=(R[u(b)]_\times,0)$。因 $b$ 不变，
+$[X_u,X_v]=X_{u\times v}$。输入作差和线性组合可取 $F_0=X_{-b}$ 及 $F_i=X_{e_i}$。于是
+\[
+ \ad_{F_0}^{k}F_i=X_{(-[b]_\times)^ke_i},\qquad
+ \left.\ad_{F_0}^{2m}F_x\right|_{b=\lambda e_z}
+ =(-1)^m\lambda^{2m}F_x .
+\]
+实常系数下这些偶阶场线性无关。开集上的多项式恒等式可延至该直线。故生成代数无限维。有限维连通群的仿射场由单位元值和李代数导子确定，且对括号闭合。限制再投影保持括号，不能从有限维得到无限维。完整惯导可再投影到上述子系统，矛盾同样成立。
+
+\sub{哪些限制是必要的}
+单轴旋转且未知偏置也只沿此轴时，展开角满足 $\dot{\delta\psi}=-\delta b$，可精确线性传播。仅把偏置限制为一个未知标量而允许横向角速率输入，前面的多项式障碍仍在。
+
+若角速率已校准、只含常值加计零偏，令 $M_i=b_{a,i}R$，则
+\[
+ \dot M_i=M_i[\omega]_\times,\qquad
+ \dot v=g+Ra-\textstyle\sum_iM_i e_i .
+\]
+保留 $R,b_a,v,p,M_i$ 后在冗余欧氏空间精确仿射闭合。物理态满足代数约束。这不证明原维 TFG 任意旋转下群仿射，也不处理噪声和校正。
+
+\sub{优先权}
+\bref{0812.0058}{Jouan 第 3 节}、\bref{2505.19517}{van Goor 与 Mahony 定理 4.4} 已有一般框架。\bref{1507.03770}{Khosravian 等定理 4.1} 处理指定观测器的自治。\bref{quant-ph/0510012}{Khaneja 与 Li} 已用非交换生成参数多项式。命题 A 定位为具体推论。
+
+\newpage
+\titleline{02 \quad 固定步长下，压缩到多少维才够？}
+\key{命题 B（本次推导，首创性待核）}\quad 给定 $h>0$，$N$ 段独立的三轴角速率，段内零阶保持。要求对同一份不含查询偏置的摘要 $S$，事后可对任意常值偏置 $b$ 精确求得
+\[
+ D(S(\omega_0,\ldots,\omega_{N-1}),b)
+ =Q_N(b)=\prod_{j=0}^{N-1}\E\!\left(h(\omega_j-b)\right).
+\]
+其中 $\E(x)=\exp([x]_\times)$，乘积按时间从左到右。若摘要与解码光滑，输入含零附近开集，偏置覆盖开集，则摘要维数 $m\ge 3N$。固定已知偏置、可回读原始数据、有限次预设查询均不在此命题内。
+
+\sub{证明 \quad 从响应中识别每一段输入变化}
+在零输入处令第 $j$ 段扰动为 $u_j$，$J_l(x)=\int_0^1\E(tx)\,\dd t$。乘积求导并右乘末姿态逆得
+\[
+ (\delta Q_N Q_N^\top)^\vee
+ = h\sum_{j=0}^{N-1}\E(-jh b)J_l(-h b)u_j.
+\]
+若 $\dd S(u)=0$，上式在所有查询偏置上为零。对 $b$ 的解析性允许延至全空间。令 $b=\lambda e_z$，把横向分量写成复数，得
+\[
+ 0=h\!\left(\int_0^1 e^{-\mathrm i th\lambda}\dd t\right)
+ \sum_{j=0}^{N-1}(u_{jx}+\mathrm i u_{jy}) e^{-\mathrm i jh\lambda}.
+\]
+因前因子在零附近非零，多项式在圆弧恒为零，所有横向系数消失。再取 $b=\lambda e_x$ 即得所有 $u_{jz}=0$。故 $\dd S$ 单射，秩至少 $3N$。保存原序列取等号。
+
+\sub{推论 \quad 固定采样周期也不能靠有限增广绕开}
+若每一步光滑依赖输入，并在同一个 $n$ 维连通群上为全局群仿射映射，复合仍为仿射映射 $F(g)=c\,\phi(g)$，$\phi$ 为群同态。摘要取 $c$ 和 $\dd\phi_e$ 至多 $n+n^2$ 维。要求每步映射由公共输入决定，初态提升与后续输入无关，读出光滑且固定。对每个固定偏置，将初态提升写为有限个指数之积，则
+\[
+ g_b=\prod_i\exp X_i,\qquad F(g_b)=c\prod_i\exp\big((\dd\phi_e)X_i\big).
+\]
+逐一固定 $b$ 即可求导，无需全局光滑对数。因此 $n+n^2\ge 3N$，任意长记录不可能以固定 $n$ 满足要求。此论证允许非可逆同态。在不变子流形上读出时，只需投影对该子流形的切向变化可微。
+
+\sub{精确维数与实用精度}
+两轴 Fourier 采样仅验证秩。$N=16$ 时堆叠导数满秩 48；取 $h=0.01$ 秒、各轴查询区间 $\pm0.015$ rad/s，双精度默认数值秩仅 12。秩受尺度和阈值影响。该下界没有给出任何正容差的误差下界，也不否定常用的\bref{2003.03908}{预积分近似}。它约束事后任意偏置查询，普通 EKF 按当前偏置逐步积分无需满足这一要求。
+
+\newpage
+\titleline{03 \quad 真实零偏初值与传播余项}
+对同一 IMU 序列以历史值 $b_0$ 和邻接值 $b_1$ 重新积分。令 $Q_k$ 为历史相对姿态，$\Delta b=b_1-b_0$，$h=0.01$ 秒，$w_k=h(\omega_k-b_0)$。
+\[
+ A=-h\sum_k Q_k J_l(w_k),\quad U=Q_N(b_1)Q_N(b_0)^\top,\quad
+ \rho=\angle\!\left(U\E(-A\Delta b)\right).
+\]
+$\rho$ 衡量固定一次线性外推留下的误差，不包含测量更新。另对照参考 $R_*$，以 $\angle(Q_N(b)^\top R_*(0)^\top R_*(T))$ 评分。两者均无需初始世界航向。
+\begin{center}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+15 秒，角度制 & $\angle U$ & $\rho$ & 邻接漂移 & 历史漂移 & 零向量漂移\\\midrule
+UTIL 中位 & 10.816 & 0.0057 & 10.710 & 1.562 & 1.017\\
+Delft 中位 & 28.909 & 0.0478 & --- & --- & ---\\
+ISAS Walk2 & 28.255 & 0.361 & 29.168 & 1.352 & 9.177\\
+ISAS Walk3 & 118.994 & 22.169 & 117.947 & 1.699 & 9.694\\\bottomrule
+\end{tabular}
+\end{center}
+\includegraphics[width=\linewidth]{drift.png}
+
+\sub{真实转动混入零偏的直接检查}
+保留加速度模在 $[0.85,1.15]g$ 内且角速率模小于 $8\degx$/s 的前缀点，不足 20 个则沿用旧规则取整段。Walk3 只通过 18/123，回退均值模 0.1654 rad/s，参考弧段平均角速率向量模 0.1571。事后以 15 秒相对测姿每 0.5 秒拟合一个常值偏置，其模为 0.0118，和邻接估计相差 0.1566 rad/s。参考时间平移 $\pm20$ ms 后差仍为 0.1560 至 0.1572。失效可由运动污染解释。
+
+UTIL 的邻接、历史与参考拟合值之差中位分别为 0.0129、0.0018 rad/s。零向量表现好仅限该数据。参考拟合吸收时差、噪声和外参误差，不能替代硬件标定。
+
+\key{反例与范围}\quad Walk3 大偏差下余项可达 $22\degx$。UTIL 若固定相同姿态初值、加计偏置取零，15 秒开放双积分位置变化中位 66.45 m，一阶余项达到 3.04 m。角余项小不能保证位置余项小。这些是换参效应，并非真实融合误差。
+
+\newpage
+\titleline{04 \quad 早期观测究竟能约束多少零偏？}
+用前 5 秒 IMU 中点旋转和比力积分，$R_0=\E(\theta)R_{\rm tilt}$，初始航向种子相隔 $90\degx$。无线取绝对距离或原始有序距离差，以测量方差归一化，UTIL 取 $0.13$ m$^2$，ISAS 标准差 $0.15$ m，Delft 用原每链路标定。按 100 Hz 网格向上取整，有不到 10 ms 的时刻近似。TDoA2 留正向环，TDoA3 留全部方向，按有序对间隔至少 80 ms。
+\[
+ \min_{\theta,v_0,p_0,b_a,b}\sum_i H_2(r_i)+
+ \tfrac12\left(\|\theta_{xy}/0.24\|^2+\|b_a/0.15\|^2+\|b/0.015\|^2\right).
+\]
+$H_2$ 为阈值 2 的 Huber 损失，其他自由量用 $10^5$ 宽尺度。偏置单位为 SI，角度为弧度。固定 $b$ 时删其惩罚。共 384 次局部求解，379 次正常终止，96 个最低已测解均收敛。单段模型不含过程噪声，不能视为全局解或完整因子图。
+
+\sub{后 10 秒预测检验}
+\begin{center}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+预测量 & 邻接 & 联合 & 历史 & 零向量\\\midrule
+UTIL 相对姿态中位（度） & 6.81 & 2.92 & 1.46 & 1.01\\
+Walk2 相对姿态（度） & 19.64 & 3.49 & 0.87 & 6.54\\
+Walk3 相对姿态（度） & 76.78 & 1.79 & 1.72 & 6.57\\
+Delft 开放位置终误差中位（m）& 60.74 & 11.32 & 5.53 & 2.93\\\bottomrule
+\end{tabular}
+\end{center}
+Delft 行包含整套初态变化。联合拟合能大幅修复错误邻接值，但未稳定超过简单对照。UTIL 联合解 5 秒位置误差中位 0.147 m，姿态误差中位 $29.58\degx$，最差 $164.71\degx$。位置好并不保证方向正确。
+
+\sub{局部弱方向与非线性复核}
+只取局部 Huber 加权无线雅可比，$A$ 为其余十二列、$B$ 为体轴陀螺零偏列。计算 $0.015(I-AA^\dagger)B$。UTIL 最小与最大奇异值中位分别为 0.012 和 2.687。最弱右奇异向量 $u$ 与 5 秒末体轴表示的竖直方向绝对内积中位为 0.9997。局部尺度不构成统计置信度。
+
+追加固定 $b=\hat b$ 和 $\hat b\pm0.015u$，仅去掉陀螺先验、重估其余量。UTIL 的 32 个偏移解相对中心解代价绝对变化均小于 0.026，但对后 10 秒相对旋转的预测改变至少 $8.57\degx$。扰动是辨识探针，未加入实测主比较。完全撤去干扰量先验时 72 次仅 50 次收敛，加计偏置模可达 6.82 m/s$^2$，该分支不作物理证据。
+
+\bref{2107.14326}{Goudar 等的弱可观测性}不会保证某段异步 TDoA 的有限精度。这里不声称结构不可观，也没有识别出无线误差、时差和 IMU 模型误差各自的份额。
+
+\newpage
+\titleline{05 \quad 几何对照、反例与投稿判断}
+状态切向增量 $d=(\phi,\delta v,\delta p,\delta b)$，前三项均在世界系，偏置在体轴。共同更新 $R^+=\E(\phi)R$。ESKF 其余量相加。SE 组令 $v,p$ 分别加 $J_l(\phi)\delta v,J_l(\phi)\delta p$。TFG 与 TG 再用
+\[
+ b^+=b+U^\top J_r(M)U\delta b,\quad
+ M_{\rm TFG}=\mathrm{diag}([\phi]_\times,\dots),\quad
+ M_{\rm TG}=\ad_{(\phi,\delta v,\delta p)},\quad J_r(M)=\int_0^1e^{-tM}\dd t .
+\]
+$U$ 重复对角排列 $R$。TG 多一虚拟速度偏置，初值及过程方差取零，有限更新可引入非零量，$\dot p=v-Rb_\nu$。采用\bref{2309.03765}{文献式 (16)、(19) 的群作用}，无专用输出改造。物理离散传播导数、观测导数和初始切向协方差匹配，重置用实际注入导数。$J_l(0)=J_r(0)=I$，共同物理子空间一阶相同。宽先验下有限分布仍可不同。没有复刻作者各自整套调参或证明最优性。
+
+\includegraphics[width=\linewidth]{pair.png}
+
+历史标定下 E、SE、TFG、TG 的 UTIL 终姿角中位为 $20.65,16.61,16.18,16.23\degx$。TG 减 E 的配对均值为 $-5.43\degx$，中位为 $+4.24\degx$。三维位置 RMSE 配对差中位 $-0.16$ mm。ISAS 两条 TG 终姿误差都更大。Delft 的 E 与 TG 位置 RMSE 中位分别为 0.272、0.274 m。
+
+事后交叉干预仅换 TG 均值、仅换 TG 重置，相对 E 的终姿误差变化绝对值中位为 $1.44\degx$、$13.76\degx$。混合组不满足一致重置，仅定位敏感环节。冻结历史陀螺零偏后 TG 和 TFG 重合，TG 对 E 仍有正反差异。不能把全部差异归因于零偏建模。
+
+各组采用共同的对角重启先验，不传递批量后验。姿态标准差 $(0.08,0.08,1.05)$ rad，速度、位置、陀螺与加计偏置各轴分别为 $0.4,0.3,0.015,0.15$（SI）。
+
+每步离散过程协方差为 $h$ 乘各块系数 $(0.005,0.08,0,0.0001,0.002)$ 的平方。若标量创新超过两倍预测标准差，按超出倍数放大测量方差。无单组调参。
+
+\key{判定}\quad 不推进几何优势稿。连续结论有先例，离散下界值得单独核查，但未建立实际精度收益。保留简单标定对照。详见 \texttt{gyro\_boundary} 目录的原始表和查新记录。
+\end{document}
