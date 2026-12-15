@@ -1,0 +1,269 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=20mm,right=20mm,top=21mm,bottom=21mm,headheight=16pt]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\definecolor{ink}{HTML}{153549}
+\definecolor{sea}{HTML}{007769}
+\definecolor{rust}{HTML}{B1451C}
+\usepackage[colorlinks=true,urlcolor=sea]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{ink}IMU / UWB \quad 共同位置偏移}
+\fancyhead[R]{\small\color{sea}机制与实证 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}基线 a58dbb2 \quad 数据、推导与可复核边界}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 9}
+\linespread{1.22}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{5pt}\setlength{\belowdisplayskip}{5pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{4pt}}
+\newcommand{\sub}[1]{\par\vspace{3pt}{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{\textbf{\color{rust}#1}}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\tr}{^\mathsf{T}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\arx}[2]{\href{https://arxiv.org/abs/#1}{#2}}
+\begin{document}\color{ink}
+\titleline{候选一起偏离时，InEKF 能多做什么？}
+\textbf{结论}\quad 右不变误差可以把所有分支共享的有限位姿变化精确传到任意测距时刻。它也明确指出，只看各分支之间的相对状态，会彻底遗漏共同的世界坐标偏移。同一批观测下，本次没有发现 InEKF 独占的识别能力或稳定的抑制增益。
+
+\sub{先区分三件事}
+\textbf{发生了什么。} 设 $x$ 是真实水平位置，$p_i$ 是各分支的水平输出。定义
+\[
+ h(x)=\operatorname{dist}\bigl(x,\operatorname{conv}\{p_i\}\bigr).
+\]
+$h>20$ cm 表示存在一个方向，所有分支在该方向上都偏离真值超过 20 cm。四路都超差也可能围住真值。五来源实测的 InEKF 在 3\,570 个有效时刻有 280 次发布位置超差，183 次全路超差，179 次满足严格共同偏移定义。
+
+\textbf{能否识别。} 分支趋同时，群作用和同量加性修正之间的旋转梯度差只来自两项离散量的交叉项。179 次共同超差里，两种因果拟合给出的水平目标有 135 次相差不到 1 mm。仅凭分支是否聚拢，无法给出共同偏移的方向。
+
+\textbf{能否修正。} 下表统计平移所有候选之后，仍满足 $h>20$ cm 的时刻数。固定分支和发布者；每一项都使用自身滤波器的同一组候选。
+\begin{center}\small
+\begin{tabular}{lrrr}\toprule
+修正目标与可用数据 & 延迟 & InEKF & ESKF\\\midrule
+未修正 & 0 & 179 & 173\\
+过去 1 秒共同群拟合 & 0 & 174 & 164\\
+前后各 1 秒共同群拟合 & 1 秒 & 113 & 116\\
+前后各 1 秒仅拟合平移 & 1 秒 & 84 & 91\\
+卡尔曼平滑，加性位置更新后投影 & 1 秒 & 77 & 78\\
+卡尔曼平滑，群回缩后投影 & 1 秒 & 80 & 78\\\bottomrule
+\end{tabular}
+\end{center}
+\key{最有价值的结果是一个可检验的区分。} 不变结构决定怎样运输共同误差。能否消掉它，还要看观测能否改变对绝对位置的判断。延迟结果不能当作实时定位提升。所有改动限于实验和诊断，没有改动生产默认。
+
+\sub{读表限制}
+事件是逐秒检查点，持续数秒的一次偏移可能贡献多个点。两种递推各自产生的共同超差集合不同，77 与 78 的差不能解释成 InEKF 具有优势。隔离回缩作用时须在同一列里配对比较最后两行。
+
+\newpage
+\titleline{01 \quad 哪些共同变化对相对状态完全不可见}
+\href{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian（2024）}式 (25)--(38) 以扩展位姿、惯导传播和距离差更新为基础。沿用其物理模型，计入标签杆臂 $\ell$，同时检验 TWR 和 TDoA。对每个候选 $i$，
+\[
+ \dot R_i=R_i\sk{\omega_i},\quad\dot v_i=g+R_i f_i,\quad
+ \dot p_i=v_i,\qquad q_i=p_i+R_i\ell .
+\]
+这里 $p_i$ 暂指三维位置。$f_i,\omega_i$ 已扣除各自偏置。设读出时刻为 0，$c=\sum_i w_i p_i(0)$、$b=\sum_i w_i v_i(0)$，$w_i\ge0,\sum w_i=1$。对所有分支同时作
+\[
+ R_i'=QR_i,\quad p_i'=c+Q(p_i-c)+d,\quad v_i'=b+Q(v_i-b)+u.
+\]
+这是 $SE_2(3)$ 的一次共同左乘。$\eta_i=X_i'X_i^{-1}$ 是右不变误差，三部分均与分支编号无关。$Q$ 可为任意三维旋转。
+
+\sub{有限作用的精确运输}
+记 $s(\tau)=c+\tau b+\tfrac12g\tau^2$。每对变换前后的轨迹使用相同去偏输入，积分两次即得
+\[
+ \boxed{q_i'(\tau)=s(\tau)+Q\{q_i(\tau)-s(\tau)\}+d+\tau u .}
+\]
+因为 $\dot v_i'-Q\dot v_i=(I-Q)g$，且杆臂项随 $Q$ 一起旋转。负时间和中点离散积分也成立。各分支之间可以有不同偏置或运动输入。若在变换前后另行更新偏置、加入不同的无线修正，上式不自动延伸到整个闭环。
+
+\sub{不变结构给出的可辨识边界}
+对任意 $i,j$，$(X_i')^{-1}X_j'=X_i^{-1}X_j$。反过来，若两组所有相对位姿都相同，取 $T=X'_1X_1^{-1}$，即有 $X'_j=TX_j$。因此全部相对位姿恰好舍弃这组共同自由度。IMU 传播本身不能区分它们。固定世界中的锚点可以破除此对称性，强弱取决于实际几何和测量偏差。
+
+同样的 $Q,d,u$ 也可以让 ESKF 分支逐一加上 $(Q-I)(p_i-c)+d$ 和 $(Q-I)(v_i-b)+u$，再左乘姿态。其预测逐点相同。独特之处在于右不变坐标对所有分支共用同一误差表达。这个事实没有排除不同滤波递推产生不同有限误差的可能。
+
+\sub{固定锚点也未必给出方向}
+若一支的整窗无线预测为 $H(\theta)$，另有无幅值界的线性干扰 $M\beta$，两个有限作用能无噪区分，当且仅当
+\[
+ (I-MM^\dagger)\{H(\theta_1)-H(\theta_2)\}\ne0 .
+\]
+否则两者之差能被不同干扰解释完全吸收。对未知分支还须排除跨支重合。本文评的是位置共同偏移；它可能来自多种因素，不能据此诊断某条链路的故障。
+
+\newpage
+\titleline{02 \quad 群耦合何时留下可测的差别}
+为分离真正的结构差别，在同一候选组上比较两种约束。G 是上一页的群作用。A 也对所有姿态左乘 $Q$，但每路只加相同的 $d,u$。后者是对修正方式的消融，不能代表所有 ESKF。记
+\[
+ z_i=p_i(0)-c+\tau\{v_i(0)-b\},\qquad \sum_iw_i z_i=0.
+\]
+则 $q_i^{G}-q_i^{A}=(Q-I)z_i$。当各分支位置和速度完全一致，两模型对任意旋转的预测相同，姿态和偏置仍可不同。
+
+\sub{在零修正处直接计算梯度}
+每个无线包的损失为 $\sum_iw_i L(q_i)$，记 $g_i=\nabla L(q_i)$、$\bar g=\sum_iw_i g_i$。同一个包只给总权重 1。在 $\phi=\log Q=0$ 且 $d=u=0$ 时，平移与速度梯度相同，旋转梯度差严格为
+\[
+ \boxed{\Delta_\phi=\sum_iw_i z_i\times(g_i-\bar g),\qquad
+ \|\Delta_\phi\|\le \sigma_z\sigma_g\le L_g\sigma_z\sigma_q .}
+\]
+$\sigma$ 表示绕加权均值的均方根离散度。前一界由柯西不等式给出，后一界只在梯度有 Lipschitz 常数 $L_g$ 时成立，可由加权两两差恒等式得到。若两项离散度同阶趋零，这个梯度差二阶消失。非光滑损失、随候选变化的权重、近奇异优化或不同局部极值都不能直接套用该结论。
+\begin{center}\includegraphics[width=.97\linewidth]{coupling.png}\end{center}
+{\small 左图为 InEKF 主段过去 1 秒窗口，横轴用窗口内两种逐包离散度各自的均方根。纵轴是五步求解后的目标差，无二阶率保证。右图给出两套候选各自的 G 与 A 差。全部 7\,800 个含 AAU 后段的窗口，用法方程独立复核旋转梯度恒等式，最大绝对偏差 $6.0\times10^{-12}$。}
+
+\sub{不能从梯度直接推出性能}
+同一 InEKF 候选组中，主段全部窗口的目标差中位数为 0.174 mm，共同超差时为 0.321 mm，但后者最大为 29.94 mm。ESKF 对应共同超差时中位数为 0.659 mm。群耦合在部分窗口明显，两种滤波都能利用它。
+
+\newpage
+\titleline{03 \quad 共同偏移与最优共同修正}
+以下只考察水平坐标。把各候选的凸包记作 $C$，真实位置为 $x$。对共同平移 $\delta$，定义最不受益分支的平方误差降幅
+\[
+ B(\delta,x)=\min_i\{\|p_i-x\|^2-\|p_i+\delta-x\|^2\}
+ =2\min_{p\in C}\delta\tr(x-p)-\|\delta\|^2 .
+\]
+它是可逐点核验的指标，$B>0$ 当且仅当每一路的水平误差都变小。它不要求指定当前发布者，也不假定哪一路对应真值。
+
+\sub{对任意候选数和闭凸位置集的结论}
+令 $U$ 为非空闭凸集，取最近点对 $(p_*,u_*)\in C\times U$，$\delta_*=u_*-p_*$。则
+\[
+ \boxed{\max_\delta\inf_{x\in U}B(\delta,x)
+ =\operatorname{dist}^2(C,U)=\|\delta_*\|^2 .}
+\]
+任意 $\delta$ 的最坏收益至多是 $2\delta\tr\delta_*-\|\delta\|^2\le\|\delta_*\|^2$。最近点的投影不等式给出 $\delta_*^\mathsf{T}(x-p)\ge\|\delta_*\|^2$，故 $\delta_*$ 取等。证明对任意欧氏维数成立。当 $U=\{x\}$ 时，
+\[
+ h(x)=\|x-\Pi_C x\|=\max_{\|a\|\le1}\min_i a\tr(x-p_i).
+\]
+若 $h>0$，取 $a=(x-\Pi_Cx)/h$；若 $h=0$，取 $a=0$。因此 $h$ 同时给出不可由混合解消除的误差，以及知道真值时最优共同修正的长度。
+
+\sub{实际能用到什么}
+单一估计目标 $m$ 产生 $\delta=m-\Pi_Cm$。它只翻译水平位置，不改变候选之间的距离、航向或分支分数。两段不同数据得到 $m_1,m_2$ 时，也可令 $U$ 为两点间的线段，求两集合间的最短向量。
+
+\key{估计目标没有覆盖保证。} 上述最坏收益只对 $x\in U$ 成立。历史两段共享 IMU 起点和误差，估计线段不构成置信集。把两个估计都认可的方向直接当作真值方向，会产生第 7 页记录的误修正。
+
+\sub{何时能确定全部变好}
+若已知 $\|x-m\|\le r$，取以 $m$ 为中心、半径 $r$ 的闭球作 $U$。令 $s=h(m)$。当 $s>r$ 时，最优保守步为 $(1-r/s)(m-\Pi_Cm)$，最坏收益为 $(s-r)^2$；否则只能保证零收益。若坚持用未缩小的步，最坏收益是 $s(s-2r)$。因此即便成功报警，满步修正仍可能过头。实测未假定能获得这种半径。
+
+\newpage
+\titleline{04 \quad 多一段观测能增加多少修正能力}
+设已有信息为 $\mathcal F$，候选集合 $C$ 在该时刻固定，真值 $X$ 有有限二阶矩。令 $m=\E[X\mid\mathcal F]$。所有分支的随机项都是 $2\delta\tr X$，所以
+\[
+ \E[B(\delta,X)\mid\mathcal F]= B(\delta,m),\qquad
+ V(\mathcal F)=\max_\delta B(\delta,m)=F(m),\quad F(y)=h(y)^2.
+\]
+这一步把实际偏移 $h(X)$ 与可修正的部分 $h(m)$ 分开。即使 $X$ 大概率远离凸包，只要条件均值还在凸包里，就没有正的最优期望共同收益。条件均值已知时，最优决策只需一个投影。
+
+\sub{固定候选下的信息增量}
+对 $\mathcal H\supseteq\mathcal F$，令 $n=\E[X\mid\mathcal H]$，$r(y)=y-\Pi_Cy$。定义
+\[
+ D_F(n,m)=F(n)-F(m)-2r(m)\tr(n-m).
+\]
+由条件期望的塔式法则，线性项的条件均值为零，因而
+\[
+ \E[V(\mathcal H)\mid\mathcal F]-V(\mathcal F)
+ =\E[D_F(n,m)\mid\mathcal F],\quad
+ \|r(n)-r(m)\|^2\le D_F(n,m)\le\|n-m\|^2 .
+\]
+下界由展开后余项 $-2r(m)\tr(\Pi_C n-\Pi_C m)\ge0$ 得到。上界由 $F(n)\le\|n-\Pi_Cm\|^2$ 得到。额外信息若只让均值沿凸包中的方向移动，仍可没有收益。这个命题要求同一个 $C$，不适用于边看新包边更换候选的比较。
+
+\sub{不把实际估计冒充条件均值}
+对任意代入值 $\hat m$ 及 $\delta=r(\hat m)$，实测精确满足
+\[
+ B(\delta,x)=\|\delta\|^2+2\delta\tr(x-\hat m).
+\]
+若估计确为条件均值，最后一项平均应为零。于是可直接比较预测收益与真实收益。另以四个训练来源的等权均值 $a=\overline{\|\delta\|^2}$、$b=\overline B$，用 $\lambda=[(1+b/a)/2]_{[0,1]}$ 预测留出来源的修正倍率。该式由 $B(\lambda\delta,x)=\lambda B+\lambda(1-\lambda)\|\delta\|^2$ 求极值得到，$a=0$ 时取零。
+
+\sub{与既有理论的关系}
+$D_F$ 是平方距离函数诱导的 Bregman 散度。此处使用了\href{https://www.jmlr.org/papers/volume12/reid11a/reid11a.pdf}{信息与风险的经典关系}。位置平方距离可能有平坦区，无需假定严格凸性。这里的应用价值是把未来观测带来的机会量与重新编码已有状态的作用分开。完全可逆的坐标变换保持信息集不变，因而不改变理想最优值。
+
+\newpage
+\titleline{05 \quad 识别实验：实测中什么信号有用}
+沿用上一轮原始数据、标定、起始 0.6 秒、四航向与尺度 2 的 Cauchy 降权。InEKF 与 ESKF 在同一物理切空间计算增益，采用各自的均值回缩及协方差重置。两套候选均在读出时刻选累计代价最小者。时刻 $5,6,\ldots,29$ 秒，143 条录制，缺 5 个参考点，余 3\,570 点。Myhal 的 19 台次先归并为 5 场，共 129 个统计单元。AAU 另取 30--59 秒，单独列账。
+
+\sub{从实际包估计一个绝对目标}
+以读出状态为起点，冻结各自偏置，用真实 IMU 向过去积分。延迟实验另向未来积分。观测为 $H_k(q)=\|q-a_k\|$ 或 $\|q-b_k\|-\|q-a_k\|$。解
+\[
+ \min_{\theta=(d,u,\phi)}\frac12\|\theta\|_{P_0^{-1}}^2+
+ \sum_k\sum_i w_i\,2\log\!\left[1+\frac{(H_k(q'_{ik})-y_k)^2}{4\sigma_k^2}\right].
+\]
+$w_i=1/4$。沿用初值尺度 $0.30$ m、$0.45$ m/s、$(0.08,0.08,0.55)$ rad。零初值，至多五次带回溯的迭代重加权。G、A 见第 3 页，D 只拟合平移，V 同时拟合速度，W 只对当前发布者拟合九维，C 用该支标签匀速模型。目标为相应位置中心加 $d$，仅发布水平投影修正。历史包已参与滤波，重拟合不构成独立后验。
+
+\sub{过去 1 秒识别 $h>20$ cm 的 ROC AUC}
+\begin{center}\small
+\begin{tabular}{lrrrrrrr}\toprule
+InEKF & 事件/有效 & 位置散布 & 位置标准差 & 新息 & A & G & W\\\midrule
+UTIL & 99/1973 & .588 & .710 & .881 & .776 & .776 & .770\\
+STAR & 26/423 & .622 & .461 & .751 & .651 & .659 & .556\\
+UTIAS & 1/425 & .307 & .618 & .936 & .811 & .800 & .698\\
+Myhal & 33/474 & .450 & .737 & .777 & .778 & .778 & .751\\
+AAU & 20/275 & .676 & .817 & .663 & .513 & .510 & .828\\\bottomrule
+\end{tabular}
+\end{center}
+{\small 散布是距均值的最大水平距离，标准差为发布者 $\sqrt{P_{xx}+P_{yy}}$，新息为该支逐包 $\log(1+r_k^2/(4S_k))$ 的窗均值，拟合评分取修正长度。以上均为来源内逐点描述，UTIAS 只有一例。UTIL 的新息与 G 的平均精确率为 .319 和 .226，排序并不等于可靠报警。改为 10、30 cm 后，InEKF 的共同事件为 769、48 次，ESKF 为 728、45 次。}
+
+换用 ESKF，按表中来源顺序，G 对 20 cm 的 AUC 为 .772、.735、.750、.748、.527。两种递推的共同超差标签各由自身候选定义。A 与 G 在同一套候选内比较更能反映群作用的效果。
+
+\newpage
+\titleline{06 \quad 发现异常后，修正方向是否有益}
+下图以 InEKF 群拟合目标为例，浅色为代入的 $\|\delta\|^2$，深色为真值评出的 $B$，正值代表改善。按录制、场次逐级平均，误差线为来源内整单元重抽样一万次的 95\% 百分位区间。各时刻相关，不把无线包或相邻秒视作独立试验。
+\begin{center}\includegraphics[width=.98\linewidth]{gain.png}\end{center}
+
+\sub{历史重拟合会把修正能力估计得过高}
+过去 1 秒的群拟合产生 2\,574 次非零修正，其中 1\,227 次让四路都变好。38 个共同超差消失，又产生 33 个。仅 STAR 的平均最小收益为正。留一来源估计倍率后，UTIL、UTIAS、AAU 的最小收益均值仍为负。ESKF 未缩放时也只有 STAR 为正。能排出风险高低，仍可能选错修正方向。
+
+\sub{保持窗口总时长，改变时间位置}
+\begin{center}\small
+\begin{tabular}{lrrrrr}\toprule
+剩余共同超差次数 & 过去 0.5 s & 过去 1 s & 过去 2 s & 前后各 0.5 s & 前后各 1 s\\\midrule
+仅平移 D & 183 & 177 & 184 & 104 & 84\\
+共同群 G & 185 & 174 & 185 & 129 & 113\\\bottomrule
+\end{tabular}
+\end{center}
+前后各 1 秒只估平移时，102 例消失、增加 7 例。D 降低了 122/129 个 InEKF 单元和 119/129 个 ESKF 单元的水平 RMSE。相同时长不代表同样包数、外推距离或运动激励，因此不能把差值完全归给某一种机制。
+
+把过去两秒分成两个不相交的一秒包段，分别做 G，再以两目标的线段作 $U$。共 1\,622 次移动，777 次全路受益。179 例中移动 103 次，59 次全路受益，12 例消失，新增 10 例。该策略仍不足以支持在线部署。
+
+{\small 表中起点都是同一批 179 个 InEKF 共同超差时刻，统计总数包含其余时刻发生的新超差。过去两秒只用较早一秒时，G 留下 374 例，说明将旧观测外推到当前也有明显代价。}
+
+\newpage
+\titleline{07 \quad 用卡尔曼平滑拆开信息与回缩}
+对第 $t$ 秒已经选出的分支，固定其物理误差坐标。用未来一秒原滤波器的新息，估计该时刻的修正。设 $C_k$ 为冻结误差与当前误差的交叉协方差，$C_t=P_t$，$\xi_t=0$。采用真实更新的转移 $F$、观测行 $H$、重置雅可比 $L$ 和 Cauchy 有效方差 $S$，
+\[
+ \begin{aligned}
+ C^-&=C F\tr,\quad l=P^-H\tr,\quad a=C^-H\tr,\\
+ S_0&=HP^-H\tr+\sigma^2,\qquad S=S_0+r^2/4,\\
+ \xi&\leftarrow\xi+a\,r/S,\qquad C\leftarrow(C^--a\,l\tr/S)L\tr .
+ \end{aligned}
+\]
+$C^-$ 在同一时刻的下一包直接取上次 $C$。这是一阶冻结状态平滑，使用在线滤波器实际的鲁棒权重。没有把历史包作为新证据重复加入。与独立的 36 维增广 Joseph 更新在五来源选段上逐项核对。滤波记录和赢家在加入诊断前后保持一致。
+
+\sub{右不变坐标改变了什么}
+若误差坐标作可逆线性变换 $T_t,T_k$，则 $\tilde C=T_tCT_k\tr$，$\tilde H=HT_k^{-1}$，$\tilde a=T_ta$。一致变换传播与重置后，$S$ 不变。换回同一物理切空间，给定同一轨迹和同一线性化就得到同一修正量。该论证不要求不同滤波器跑出相同轨迹。
+
+把旋转和位置增量记为 $\phi,e$。KA 直接加 $e$。KG 按右不变误差左乘，位置增量为 $J_l(\phi)e$，因为
+\[
+ \exp(\sk{\phi})p+J_l(\phi)(e-\phi\times p)=p+J_l(\phi)e .
+\]
+由 $J_l(\phi)=\int_0^1\exp(s\sk{\phi})\,ds$，
+\[
+ \boxed{\|(J_l-I)e\|\le\tfrac12\|\phi\times e\|
+ \le\tfrac12\|\phi\|\,\|e\| .}
+\]
+任意凸包的残差映射 $I-\Pi_C$ 非扩张，故投影后仍受同一上界约束。这个有限差异依赖旋转与位置修正的横向分量。纯位置修正、两向量平行时均严格为零。
+
+\key{可检验的限定。} 该界隔离最后一次回缩。它不约束早先姿态更新、偏置和分支选择等累积造成的整机差异。
+
+\sub{为何不能从次数差断言哪种回缩更好}
+$h$ 是 1-Lipschitz 函数。投影后，两种回缩只有当 KA 的 $h$ 距阈值不超过上式的误差界时才可能翻转判定。InEKF 的 KA 和 KG 直接目标距离中位数在五个来源为 0.15--0.67 mm，第 95 百分位为 1.46--7.49 mm。末端二值指标对阈值附近的样本尤其敏感。
+
+\newpage
+\titleline{08 \quad 同样延迟下，哪些改动值得保留}
+\begin{center}\includegraphics[width=.99\linewidth]{lag.png}\end{center}
+{\small 各组均延迟 1 秒，基线为读出时刻的实时位置。前两列拟合前后各 1 秒，后两列用冻结状态卡尔曼平滑。直接平滑发布该支平滑位置，投影则用它作为目标共同平移四路。航向沿用读出结果。}
+
+\begin{center}\small
+\begin{tabular}{lrrrrrr}\toprule
+InEKF，水平 RMSE (mm)& 原输出 & 仅平移 & 群拟合 & KA & KG & 直接 KA\\\midrule
+UTIL &90.54&74.49&79.48&77.54&77.65&73.93\\
+STAR &130.03&119.27&123.59&123.29&123.30&115.10\\
+UTIAS &71.88&65.65&69.94&65.65&65.67&61.09\\
+Myhal &125.25&107.58&105.66&106.76&106.76&103.83\\
+AAU &219.19&215.80&217.86&218.01&218.21&201.89\\\bottomrule
+\end{tabular}
+\end{center}
+\textbf{共同修正和发布精度要分别评估。} KA 后再投影在 124/129 个 InEKF 单元优于实时基线，但只有 20 个优于直接 KA。KG 对 KA 仅赢 49 个，ESKF 上赢 48 个。各来源两者的平均 RMSE 差绝对值均小于 0.21 mm。InEKF 的 G 对 A 在 UTIAS 低 1.04 mm，在 STAR 高 0.85 mm，方向会反转。AAU 后段两套候选初始各 6 次共同超差，D 后分别为 1、4 次。
+
+\sub{创新边界与研究决策}
+{\small \arx{1410.1465}{群仿射误差}、\arx{2003.03908}{扩展位姿}、\arx{2309.13903}{含偏置不变平滑}和\arx{2403.00075}{不变 RTS}已有系统研究。\href{https://ieeexplore.ieee.org/abstract/document/7527974}{UWB 固定延迟跟踪}、\href{https://www.ion.org/plans/abstracts.cfm?paperID=17763}{共享先验故障的会议预告摘要}、\href{https://doi.org/10.1016/j.crma.2012.03.014}{多目标下降}和\href{https://doi.org/10.1137/25M1750652}{有界测距定位}也限制了可主张范围。}
+
+可继续检验的贡献是把\key{共同作用的梯度抵消、可修正收益和回缩上界}放在同一套实测协议中。未确立首创。录制曾多轮使用，延迟对照和分段策略属探索性追加。若继续追求实时突破，应优先验证现有包中是否有可跨场地预测位置误差方向的独立信息。单换误差坐标缺少依据。
+\end{document}

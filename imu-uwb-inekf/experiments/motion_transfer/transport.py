@@ -51,7 +51,7 @@ def project(P,N,A,D):
 
 @njit(cache=True,nogil=True)
 def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip,
-           snapshots=None,decay=0,alternate=None,tape=None,cauchy_scale=2.):
+           snapshots=None,decay=0,alternate=None,tape=None,cauchy_scale=2.,lag=None):
     n = len(u)+1
     origin = x[3:6].copy()
     info = np.diag(1./np.array([P[2,2],P[6,6],P[7,7],P[8,8],P[3,3],P[4,4],P[5,5]]))
@@ -60,10 +60,17 @@ def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip,
     j = 0
     score = 0.
     score_alt = 0.
+    # Optional one-second fixed-lag readout in the *original* physical
+    # tangent. The frozen state never feeds back into the live filter.
+    if lag is not None:
+        cov = np.zeros_like(P)
+        increment = np.zeros(len(P))
     for k in range(n):
         if k>0:
             R,x,F = propagate(R,x,u[k-1])
             P = F@P@F.T+Q
+            if lag is not None:
+                cov = cov@F.T
         while j<len(idx) and idx[j]==k:
             pred,h = radio(R,x,lever,a[j],b[j],diff)
             r = y[j]-pred
@@ -107,6 +114,10 @@ def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip,
             if transport:
                 L = invariant_shift(w-x)
             R,x = A,w
+            if lag is not None:
+                cross_h = cov@h
+                increment += cross_h*(r/S)
+                cov = (cov-np.outer(cross_h,l)/S)@L.T
             post = P-np.outer(l,l)/S
             P = L@post@L.T
             P = .5*(P+P.T)
@@ -134,6 +145,12 @@ def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip,
             audit[k,1] = np.sqrt(A[:,0]@A[:,0])
             # Compare only the yaw component after eliminating translation and boost.
             audit[k,2] = np.sqrt(np.linalg.inv(restricted)[0,0])
+        if lag is not None and (k+60)%100==0:
+            slot = (k+60)//100
+            if slot>=2:
+                lag[slot-1] = increment[:9]
+            cov = P.copy()
+            increment[:] = 0.
         if snapshots is not None and (k+60)%100==0:
             # Optional one-second readout for the cross-recording ambiguity audit.
             slot = (k+60)//100

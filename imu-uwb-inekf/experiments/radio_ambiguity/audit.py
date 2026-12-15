@@ -93,7 +93,7 @@ def profiles(tags,idx,a,b,diff,y,link,nlink,sigma):
     return np.sqrt(distances+distances.transpose(0,2,1)),np.sqrt(scores),dof
 
 
-def estimate(d,arm,count=4,decay=0,alternate=None,tape=None,cauchy_scale=2.):
+def estimate(d,arm,count=4,decay=0,alternate=None,tape=None,cauchy_scale=2.,lag=None):
     paths = []
     snaps = np.zeros((count,(len(d.imu)+60)//100+1,26))
     for j,t in enumerate(2*np.pi*np.arange(count)/count):
@@ -103,7 +103,8 @@ def estimate(d,arm,count=4,decay=0,alternate=None,tape=None,cauchy_scale=2.):
         path,_ = branch(R,x,P0,Q,d.imu,d.lever,d.idx,d.a,d.b,d.diff,d.y,d.sigma,
                         int(arm=='GG'),False,False,False,snaps[j],int(decay),
                         None if alternate is None else alternate[j],
-                        None if tape is None else tape[j],cauchy_scale)
+                        None if tape is None else tape[j],cauchy_scale,
+                        None if lag is None else lag[j])
         paths.append(path)
     paths = np.stack(paths)
     assert np.isfinite(paths).all() and np.isfinite(snaps).all()
