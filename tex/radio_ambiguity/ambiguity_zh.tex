@@ -1,0 +1,228 @@
+\documentclass[a4paper,UTF8,12pt]{ctexart}
+\usepackage[left=20mm,right=20mm,top=21mm,bottom=21mm,headheight=16pt]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor,booktabs,fancyhdr}
+\definecolor{ink}{HTML}{153549}
+\definecolor{sea}{HTML}{007769}
+\definecolor{rust}{HTML}{B1451C}
+\usepackage[colorlinks=true,urlcolor=sea]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{ink}IMU / UWB \quad 可辨识性与定位误差}
+\fancyhead[R]{\small\color{sea}技术评估 \quad 2026.12.15}
+\fancyfoot[L]{\small\color{ink}研究基线 ef79aa2 \quad 五组实测与适用范围}
+\fancyfoot[R]{\small\color{sea}\thepage\quad / \quad 8}
+\linespread{1.27}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{5pt}\setlength{\belowdisplayskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\newcommand{\titleline}[1]{{\LARGE\bfseries\color{ink}#1\par}\vspace{4pt}}
+\newcommand{\sub}[1]{\par\vspace{3pt}{\large\bfseries\color{sea}#1\par}}
+\newcommand{\key}[1]{\textbf{\color{rust}#1}}
+\newcommand{\sk}[1]{[#1]_\times}
+\newcommand{\tr}{^\mathsf{T}}
+\newcommand{\E}{\operatorname{Exp}}
+\newcommand{\arx}[2]{\href{https://arxiv.org/abs/#1}{#2}}
+\begin{document}\color{ink}
+
+\titleline{主动对准的边界 \quad 候选一致能否说明定位可靠？}
+\key{两个问题需要分开验证。} 给定一批可能的轨迹，能否靠测距区分会导致不同终点的候选？真实状态如果落在这批候选之外，靠选路或选分支还能挽回多少误差？
+
+上轮围绕一条真实单锚轨迹讨论旋转歧义。本轮允许任意个锚点、异步距离或距离差、一般轨迹和线性测量偏差空间，给出以水平终点为目标的判据。它适用于一组固定候选，也可给连续集合提供有方向的界。全程保留正常融合，没有人为制造断测或控制动作。
+
+\sub{对研究决策最重要的三点}
+\textbf{一、两两比较接近精确值。} 固定候选下，求任意噪声半径对应的最坏水平误差，最多需要三条轨迹作证。只取候选对，精确值至多为两两结果的 $2/\sqrt3$ 倍。主组 1\,584 个读数中，加入第三条候选没有一次改变 20 cm 临界噪声。换成 ESKF 后有 4 次改变。
+
+\textbf{二、共同偏移限制了选分支的收益。} UTIL 的 947 个有效检查点有 81 个发布位置超出 20 cm，其中 72 个四路全部超标。加到 16 路还有 68 个。UTIAS 的 6 次失败却都存在合格分支。候选分歧不能通用地预测后两秒误差。
+
+\textbf{三、标准鲁棒更新更值得保留作对照。} 在 5--30 秒连续回放中，尺度为 2 的 Cauchy 降权相对本项目既有鲁棒基线，在 129 个统计单元中分别降低了 118 个单元的 InEKF 水平 RMSE 和 114 个单元的 ESKF 水平 RMSE。Myhal 的 InEKF 联合达标率略降。两种滤波器都受益，不能把这一改进归功于不变结构。
+
+\sub{证据来自哪些录制}
+主分析包括 UTIL 79 次飞行、STAR-loc 17 条、UTIAS Vicon 17 次和 Myhal 5 场 19 台次。追加 AAU 11 次螺旋飞行检验鲁棒性。共 143 条记录，Myhal 先在场内平均。多次研究用过这些数据，后续对照在看到初步结果后追加。没有随机配对的实机动作，不能据此报告主动控制的因果增益。
+
+\sub{读数口径}
+水平误差取 IMU 原点的平面欧氏距离。联合达标要求同一时刻水平误差不超过 20 cm 且航向误差不超过 $15^\circ$。第 4--6 页每两秒取一次读数，第 7--8 页回到逐包更新和 20 Hz 连续评价。跨来源不把每一笔无线包当成独立样本。
+
+\newpage
+\titleline{01 \quad 从单锚旋转扩展到任意候选}
+\href{https://doi.org/10.1109/RO-MAN60168.2024.10731434}{Oursland 与 Mehrabian（2024）}式 (25)--(38) 采用扩展位姿、有偏惯导和 TDoA。保持这些动力学并计入杆臂 $\ell$，记标签 $q=p+R\ell$。每个原始包 $k$ 视协议取
+\[
+ h_k(q)=\|q-a_k\| \quad\text{或}\quad
+ h_k(q)=\|q-b_k\|-\|q-a_k\| .
+\]
+候选 $i$ 可有各自的姿态、速度、位置和偏置。将同一串 IMU 对每个候选积分，得到无线预测向量 $h_i$ 和水平位置 $x_i\in\mathbb R^2$。$x_i$ 可取已知任务的未来终点。若未来输入未知，不能把实测运动当作事先可用的计划。
+
+\sub{扰动空间与精确消元}
+设 $y=h_i+B\beta+e$，$W$ 是可逆白化矩阵，$\|We\|_2\le\eta$。$\beta$ 未知且不设幅值界，允许不同候选对应不同解释。令
+\[
+ P=I-WB(WB)^\dagger,\qquad m_i=PWh_i,\quad y'=PWy .
+\]
+对 $\beta$ 最小二乘消元，得到可行条件 $\|y'-m_i\|\le\eta$。$B$ 可为空、每链路指示列、锚点关联矩阵，或增加链路时间列。消去未知偏差所得条件取决于假设，不能把任意常偏当作已证实的传感器事实。实测取 $W=I/\sigma$，只作统一尺度，不假设实际噪声独立正态。
+
+\sub{把动作的价值写成整条曲线}
+用 $r(A)$ 表示点集 $A$ 的最小包围球半径。给定一组固定候选 $K$，收到数据后允许输出任意水平位置。最小可达的最坏误差为
+\[
+ \mathcal R_K(\eta)
+ =\inf_f \sup_{\substack{i\in K,\;y'\in{\rm im}\,P\\\|y'-m_i\|\le\eta}}
+ \|f(y')-x_i\|
+ =\sup_{y'} r\{x_i:\|y'-m_i\|\le\eta\}.
+\]
+右端只取非空集合。对每个观测分别选最小包围圆的中心即达到此值。若只能发布某一个分支，这个值仅给下界。比较候选动作时必须使用同一初始集合、同一扰动模型及相同任务要求。两条曲线交叉时不能无条件断言其中一个动作更好。
+
+\sub{与上一轮特例的关系}
+单锚时整条轨迹绕锚点水平旋转，所有 $m_i$ 可以完全相同。此时即使 $\eta=0$，最坏误差仍是所有终点的包围半径。若有多个锚点，或测量类型、时刻变化，只需逐包重算 $m_i$。无需假定存在完全不可辨的旋转轴。
+
+\newpage
+\titleline{02 \quad 最多三条轨迹即可决定水平误差}
+对候选子集 $S$ 记 $r_x(S)=r\{x_i:i\in S\}$ 和 $r_m(S)=r\{m_i:i\in S\}$。前者以米计，后者以白化噪声范数计。
+
+\sub{有限候选的精确公式}
+\[
+ \boxed{\displaystyle
+ \mathcal R_K(\eta)=
+ \max_{\substack{S\subseteq K,\;1\le |S|\le3\\r_m(S)\le\eta}} r_x(S)}
+ \qquad
+ \eta_*(\varepsilon)=
+ \min_{\substack{1\le |S|\le3\\r_x(S)>\varepsilon}}r_m(S).
+\]
+若没有违反容限的子集，临界值定义为 $+\infty$。一个集合能够同时解释某一观测，当且仅当其测量包围球半径不超过 $\eta$，因为球心可投至 $\mathrm{im}\,P$。同一观测下的所有可行终点，最小包围圆由至多三个边界点支撑。取这些点回到测量空间即得上界。反之任一这样的子集均有共同观测，故其终点半径给出下界。
+
+仅允许 $|S|\le2$ 得到 $\mathcal R_2$。由平面 Jung 界及可行集合内任意两点也可行，
+\[
+ \mathcal R_2\le\mathcal R_K\le(2/\sqrt3)\mathcal R_2.
+\]
+等边三角形的直径与外接圆半径说明常数不可收紧。若输出为 $d$ 维欧氏向量，支撑点数改为 $d+1$，倍率上限为 $\sqrt{2d/(d+1)}$。该结论不自动适用于含姿态的非欧氏联合门限。
+
+\sub{从网格到连续状态，必须增加覆盖条件}
+设 $K\subseteq\Omega$，且对每个真实可行候选 $i\in\Omega$，存在\key{同一个} $j\in K$ 同时满足
+$\|m_i-m_j\|\le\gamma_m,\ \|x_i-x_j\|\le\gamma_x$。由三角不等式，
+\[
+ \mathcal R_K(\eta)\le\mathcal R_\Omega(\eta)
+ \le\mathcal R_K(\eta+\gamma_m)+\gamma_x .
+\]
+在同一观测下换成近邻代表，扩大测量半径，再扩大终点圆即可。没有这样的覆盖证据，四路甚至十六路的一致都不能保证定位精度。第 4 页检验在已知不足的候选上继续加密是否有用。
+
+\sub{对主动对准的实际限制}
+若比较动作 A、B，且两者都有各自验证过的覆盖半径，只有当 A 的上述上界小于 B 的下界时，才可仅凭这对界确认 A 的最坏误差更小。区间交叠时结论未定。当前录制没有给出连续的初始可行状态集合，故没有把该条件伪装成选路实证。
+
+\newpage
+\titleline{03 \quad 真实输出上的反例与加密检验}
+从各录制自然开头取 0.6 秒，以重力估倾角、静态距离拟合标签初位，速度和剩余偏置置零。起步不保证静止。四路航向中心相隔 $90^\circ$，每路标准差 0.55 rad。每次取累计降权创新代价最小的分支。保持同一物理误差坐标和观测模型，GG 为群均值配完整微分重置，EE 为物理加性均值配匹配重置。
+
+每条在第 5、7、$\ldots$、27 秒检查当下水平误差，超 20 cm 算失败。加密时保留所有原分支，不改变每支先验。表内为有效时刻的原始计数，图内为按录制或场次等权的比例。
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+GG & 有效点 & 四路发布失败 & 四路全错 & 十六路全错 & 十六路发布失败\\
+\midrule
+UTIL &947&81&72&68&81\\
+STAR-loc &203&33&17&13&29\\
+UTIAS &204&6&0&0&4\\
+Myhal &228&20&16&16&21\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\includegraphics[width=.98\linewidth]{bank.png}\end{center}
+即使有先知能从原四路挑出位置最好的候选，也无法救回 UTIL 的 72 个全错点。八路 EE 在 UTIL 仍有 64 个全错点，四路为 71 个。UTIAS 则是发布错误与候选覆盖分离的反例。附加航向要求后，UTIAS 的 GG 联合达标占比由四路的 92.6\% 降至十六路的 83.8\%。这里的检查点统计与 20 Hz 连续评价不同。
+
+\key{解释}\quad 一组候选可以集中在错误位置。这个现象排除了“挑对已有分支就能解决全部失败”的解释。它没有指出错误的唯一原因，也不能证明可行域本身已经缩小。
+
+\newpage
+\titleline{04 \quad 可辨程度能否预报后两秒的误差？}
+在时刻 $t$，从 $t$ 的四路融合状态回推过去 $H$ 秒，冻结每路末端偏置，与实际原始测距比较。主窗 $H=2$ 秒，每链路消去常偏。由于这些状态已经看过窗内测距，所算曲线只描述\key{拟合后候选之间}的几何关系。它不能作为未看数据时的误差保证。
+
+主组全部 1\,584 个 GG 检查点中，仅 14 个点的候选本身不能被同一个半径 20 cm 的圆覆盖。UTIL 为 0/948，临界噪声排序没有变化。遍历整条噪声曲线，三元相对两两的最大绝对增量在 99 个点超过 1 mm，全组最大为 14.44 mm。切换 EE 的最大增量为 18.74 mm。这里不需要参考，故含两个缺少同步评分的点。
+
+\sub{换成不依赖窗内测距的预测}
+从 $t-H$ 时刻的四路快照仅用实测 IMU 正推至 $t$，同时原滤波器照常融合。对正推的终点和无线预测算 $1/(1+\eta_*(0.2))$。同来源、同读数时刻内，计算它与实际融合位置未来 2 秒水平 RMSE 的 Spearman 相关，再对 12 个时刻取均值。正值表示风险高的记录后续误差更大。
+
+\begin{center}\includegraphics[width=.95\linewidth]{rank.png}\end{center}
+主窗正推得分为 $+0.11,-0.12,-0.08,+0.30$，顺序同图。仅留未来 40 点均有效的区间后为 $+0.12,-0.13,-0.08,+0.31$。同一主窗下，原始创新代价的相关为 $+0.26,+0.44,+0.36,+0.18$。Myhal 仅五场。换窗长会变号，不能据此触发机动。
+
+用回推后的去偏残差最小分支替代累计代价赢家，检查点联合达标率分别下降 32.8、11.3、21.6、3.7 个百分点。消去偏差也会丢失分支选择所需的位置约束。
+
+\newpage
+\titleline{05 \quad 所有候选一起偏移时，测距还剩多少信息？}
+把整条轨迹分别水平平移 $\pm v$，同一 IMU 仍然成立。对一个锚点 $a$，令 $u=q-a$，两条轨迹的无线差精确为
+\[
+ \delta_a=\|u+v\|-\|u-v\|=\frac{4u\tr v}{\|u+v\|+\|u-v\|}.
+\]
+TDoA 取 $\delta_b-\delta_a$。这是对共同平移的灵敏度核算，不向实际估计器输入合成观测。记 $H$ 为各包对水平平移的导数堆叠，$PW$ 同第 2 页。对 $v$ 小且不穿过锚点时，$\delta=2Hv+O(\|v\|^3)$。
+
+\sub{识别共同平移需要视线变化}
+若每条链路有独立未知常偏，测量等权，则每链路把 $H_i$ 减去组均值。由平方和恒等式，取链路 $l$ 的行数为 $n_l$，
+\[
+ \|PWHv\|^2=\frac{1}{\sigma^2}\sum_l
+ \frac{1}{n_l}\sum_{\substack{i<j\\i,j\in l}}\big[(H_i-H_j)v\big]^2 .
+\]
+因此，重复同一视线对该链路的局部平移信息没有贡献。位移大小、包数或锚点数都不能单独代表它。若偏差已标定，则无须减掉组均值。未知偏差会把问题变得更难。
+
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+GG，2 秒 & UTIL & STAR-loc & UTIAS & Myhal\\
+\midrule
+消常偏后最小奇异值的保留比例 &1.45\%&4.37\%&1.94\%&2.25\%\\
+精确差的白化范数，$\|v\|=20$ cm &0.379&1.231&0.251&1.438\\
+最弱方向与未来误差的对齐增量 & $-0.028$&$-0.020$&$-0.014$&$+0.004$\\
+\bottomrule
+\end{tabular}
+\end{center}
+最弱方向取 $PWH$ 的最小右奇异向量。对齐量是未来误差平方加权的 $\cos(2\Delta\theta)$，减去同录制内随机置换时刻的期望。换 EE 得 $-0.023,-0.017,-0.026,-0.004$。缺少正向一致证据。
+
+以参考位置离线算真实链路残差，在前一秒估常偏预测下一秒。相对零偏，RMSE 在 STAR-loc、UTIAS、Myhal 下降 8.8\%、6.6\%、0.5\%，在 UTIL 上升 11.6\%。无界常偏是压力模型，无法作为所有来源的默认模型。
+
+\newpage
+\titleline{06 \quad 极端读数对均值和分支评分有不同影响}
+UTIL 首 30 秒按原协议保留的 TDoA3 更新中，$|y|>\|b-a\|+6\sigma$ 有 1\,928/292\,508 笔，覆盖全部 38 条，最大绝对值 252.15 m。TDoA2 只有 1/543\,372。利用反三角不等式作诊断，处理时不按这个标签剔除包。
+
+\sub{与原更新对照}
+在同一物理切空间，令 $S_0=HPH\tr+\sigma^2$，$z=(y-\hat y)/\sqrt{S_0}$，$k=PH\tr/\sqrt{S_0}$。项目上一轮鲁棒基线采用
+\[
+ S=HPH\tr+\sigma^2\max(1,|z|/2),\quad
+ d= k z S_0/S,\quad L=\tfrac12(\log S+z^2S_0/S).
+\]
+这项降权来自项目实现。对照把有效增益、协方差和累计分支代价的单包项写成
+\[
+ d=kzw(z),\qquad C=P-w(z)kk\tr,\qquad
+ L=\tfrac12\log S_0+\rho(z),\qquad w(z)=\rho'(z)/z .
+\]
+$z=0$ 取连续极限。Cauchy 取 $\rho=\tfrac12c^2\log(1+z^2/c^2)$，主尺度 $c=2$。分段方案 D 在 $|z|\le2$ 取 $z^2/2$，外部取 $2+4t$，$t=\log(|z|/2)$。对数 Pareto 方案 LP 在外部取 $2+t+3\log(1+t)$。它们都用同样的 15 维协方差重置。此为加权更新，未声称它是精确贝叶斯后验。
+
+\sub{不变结构在这里的确切作用}
+设 $d=(\phi,d_v,d_p,\ldots)$，$J=\int_0^1\exp(s\sk\phi)\,ds$。同一先验与增量，GG 速度、位置加 $Jd_y$，EE 加 $d_y$。对 $y=v,p$ 有
+\[
+ \|(J-I)d_y\|\le\tfrac12\|\phi\times d_y\|
+ =\tfrac12|zw(z)|^2\|k_\theta\times k_y\|.
+\]
+这是对旋转积分再积分的直接界。Cauchy 有 $|zw|\le c/2$，极端包使这一均值差按 $O(|z|^{-2})$ 消失。固定各支更新前状态，令同一个读数的绝对值趋于无穷。由 $\log|z_i|=\log|y|-\tfrac12\log S_{0,i}+o(1)$，可得单包分差
+\[
+ L_i-L_j\ \longrightarrow\
+ \begin{cases}
+ -\tfrac32\log(S_{0,i}/S_{0,j}),& \text{Cauchy }(c=2)\ \text{或 D},\\
+ 0,&\text{LP}.
+ \end{cases}
+\]
+对 1\,928 个 TDoA3 极端包固定原 GG 状态和包前历史分数，原评分改变赢家 43 次，D、Cauchy、LP 均为 0 次。单次换算不等于整段递推。
+
+\newpage
+\titleline{07 \quad 哪些改进经得起换数据和调参？}
+下表取每条 $[5,30)$ 秒 20 Hz 水平 RMSE 再按单元平均，单位为厘米。GG 与 EE 都用原四路。AAU 的第二段取 $[30,60)$ 秒连续跟踪，未重启。图中误差线为按单元配对重采样一万次的 95\% 分位区间，仅作描述。
+\begin{center}\small
+\begin{tabular}{lrrrrrr}
+\toprule
+ & GG 原 & GG Huber & GG D & GG Cauchy & EE 原 & EE Cauchy\\
+\midrule
+UTIL &10.12&10.11&9.43&8.99&10.12&9.02\\
+STAR-loc &15.24&14.96&13.65&13.07&14.82&12.63\\
+UTIAS &7.77&7.71&7.67&7.31&7.68&7.22\\
+Myhal &12.91&12.87&12.13&12.23&13.02&12.14\\
+AAU &23.12&22.81&22.24&20.42&20.45&18.45\\
+AAU 后段 &13.24&12.73&12.57&10.95&11.21&10.70\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\includegraphics[width=.95\linewidth]{robust.png}\end{center}
+\small
+D 的分项对照中，仅换增益与协方差，五组早段均下降。仅换评分，水平 RMSE 变化均不到 0.10 cm。这个拆分只对 D 成立。原 GG 测距标准差放大 1.5 或 2 倍，五组早段均未达到尺度 2 的 Cauchy 结果。改用尺度 1，四组继续改善，Myhal 却升至 16.05 cm。尺度 2 下 Myhal 联合达标占比从 57.40\% 降至 56.68\%，STAR-loc 从 69.31\% 升至 82.80\%。
+
+\key{优先权与结论}\quad \arx{2004.00192}{最优恢复}、\href{https://mathworld.wolfram.com/JungsTheorem.html}{Jung 界}、\href{https://doi.org/10.1137/25M1750652}{有界测距定位}、\arx{1507.08436}{对数 Pareto 尾}与\href{https://proceedings.mlr.press/v235/duran-martin24a.html}{鲁棒滤波}均有先例。本轮把测量和任务两个包围半径放在一起，并明确候选覆盖的限制，未确立首创性。建议后续将同尺度鲁棒 EE 和 GG 列为强基线。主动对准优先检验候选是否覆盖实际状态，避免用分支一致单独决定结束对准。
+\end{document}

@@ -96,7 +96,7 @@ def recovery_times(d):
     return good[np.r_[True,np.diff(good)>1.05]]
 
 
-def prepare(f,first=None,until=None,raw=None):
+def prepare(f,first=None,until=None,raw=None,seconds=30):
     if raw is None:
         raw = util(f) if f.suffix=='.csv' else insane(f) if f.name.startswith('transition') else star(f)
     d = NS(**vars(raw))
@@ -112,7 +112,7 @@ def prepare(f,first=None,until=None,raw=None):
             steps = min(steps,int(np.ceil(100*(until-start))))
     else:
         start = max(d.base,d.r[0,0])
-        steps = 3000
+        steps = int(100*seconds)
     d.start = start
     t = start+np.arange(steps+1)*.01
     assert min(d.acc[-1,0],d.gyro[-1,0])>=t[-1]

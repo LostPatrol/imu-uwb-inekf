@@ -50,7 +50,8 @@ def project(P,N,A,D):
 
 
 @njit(cache=True,nogil=True)
-def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip):
+def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip,
+           snapshots=None,decay=0,alternate=None,tape=None,cauchy_scale=2.):
     n = len(u)+1
     origin = x[3:6].copy()
     info = np.diag(1./np.array([P[2,2],P[6,6],P[7,7],P[8,8],P[3,3],P[4,4],P[5,5]]))
@@ -58,6 +59,7 @@ def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip):
     audit = np.zeros((n,5))
     j = 0
     score = 0.
+    score_alt = 0.
     for k in range(n):
         if k>0:
             R,x,F = propagate(R,x,u[k-1])
@@ -66,9 +68,37 @@ def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip):
             pred,h = radio(R,x,lever,a[j],b[j],diff)
             r = y[j]-pred
             l = P@h
-            noise = sigma**2*max(1.,abs(r)/(2.*np.sqrt(sigma**2+h@l)))
-            S = noise+h@l
-            score += .5*(np.log(S)+r*r/S)
+            nominal = sigma**2+h@l
+            z2 = r*r/nominal
+            if tape is not None:
+                tape[j,0],tape[j,1],tape[j,2] = r,nominal,score
+            if decay==1:
+                # Optional contamination control. Identical below two nominal SD.
+                S = nominal*max(1.,z2/4.)
+                score += .5*np.log(nominal)+(.5*z2 if z2<=4. else 2.+2.*np.log(z2/4.))
+            elif decay==2:  # Huber on the standardized innovation
+                S = nominal*max(1.,np.sqrt(z2)/2.)
+                score += .5*np.log(nominal)+(.5*z2 if z2<=4. else 2.*np.sqrt(z2)-2.)
+            elif decay==3:  # Cauchy M-loss, default cutoff shared with the other variants
+                c2 = cauchy_scale**2
+                S = nominal*(1.+z2/c2)
+                score += .5*np.log(nominal)+.5*c2*np.log1p(z2/c2)
+            elif decay==4:  # Gaussian core, integrable log-Pareto tail, C1 at |z|=2
+                tail = .5*np.log(max(1.,z2/4.))
+                S = nominal*max(1.,z2/(1.+3./(1.+tail)))
+                score += .5*np.log(nominal)+(.5*z2 if z2<=4. else 2.+tail+3.*np.log1p(tail))
+            else:
+                noise = sigma**2*max(1.,abs(r)/(2.*np.sqrt(nominal)))
+                S = noise+h@l
+                score += .5*(np.log(S)+r*r/S)
+            if decay:
+                noise = S-h@l
+            if alternate is not None:
+                if decay==0:
+                    score_alt += .5*np.log(nominal)+(.5*z2 if z2<=4. else 2.+2.*np.log(z2/4.))
+                else:
+                    old = sigma**2*max(1.,abs(r)/(2.*np.sqrt(nominal)))+h@l
+                    score_alt += .5*(np.log(old)+r*r/old)
             if check:
                 row = h@orbit(x,origin,.01*k)
                 info += np.outer(row,row)/noise
@@ -84,6 +114,8 @@ def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip):
         history[k,:3] = x[3:6]
         history[k,3] = np.arctan2(R[1,0],R[0,0])
         history[k,4] = score
+        if alternate is not None:
+            alternate[k] = score_alt
         history[k,5] = np.sqrt(P[2,2])
         history[k,6:] = x[:3]
         if check and k%5==0:
@@ -102,6 +134,13 @@ def branch(R,x,P,Q,u,lever,idx,a,b,diff,y,sigma,group,transport,check,clip):
             audit[k,1] = np.sqrt(A[:,0]@A[:,0])
             # Compare only the yaw component after eliminating translation and boost.
             audit[k,2] = np.sqrt(np.linalg.inv(restricted)[0,0])
+        if snapshots is not None and (k+60)%100==0:
+            # Optional one-second readout for the cross-recording ambiguity audit.
+            slot = (k+60)//100
+            snapshots[slot,:9] = R.reshape(9)
+            snapshots[slot,9:24] = x
+            snapshots[slot,24] = np.sqrt(P[6,6]+P[7,7])
+            snapshots[slot,25] = score
     assert j==len(idx)
     return history,audit
 
